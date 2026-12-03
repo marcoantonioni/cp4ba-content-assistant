@@ -9,6 +9,7 @@ _CMD=""
 _FORCE=false
 _IS_DYNAMIC_PACKAGE=0
 _TMP_PCKG_FOLDER=""
+_CLUSTER_DOMAIN=""
 
 #--------------------------------------------------------
 _CLR_RED="\033[0;31m"   #'0;31' is Red's ANSI color code
@@ -144,14 +145,18 @@ createCACMSSecrets() {
   oc label secret -n ${CP4BA_INST_NAMESPACE} ibm-content-assistant-secret cas.ibm.com/backup-type=mandatory 2> /dev/null 1> /dev/null
 
   #----------------
+  _CACMS_TMP_PEM="${_INST_TMP_FOLDER}/cp4ba-cacms-pem-$RANDOM"
+  openssl genrsa -passout pass:"${CP4BA_INST_CACMS_CAS_ADMIN_KEY_PASS_CERT}" -aes256 -out "${_CACMS_TMP_PEM}" 2048 2> /dev/null 1> /dev/null
+
   oc delete secret -n ${CP4BA_INST_NAMESPACE} ibm-content-assistant-admin-key-secret 2> /dev/null 1> /dev/null
 
   oc create secret generic -n ${CP4BA_INST_NAMESPACE} ibm-content-assistant-admin-key-secret \
-    --from-literal=ACCESS_TOKEN_KEY_PASSPHRASE="${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_ADMIN_PASSWORD}" \
-    --from-literal=admin_key.pem="${CP4BA_INST_CACMS_AIPROVIDER_SPACE_ID}" 2>/dev/null 1>/dev/null
+    --from-literal=ACCESS_TOKEN_KEY_PASSPHRASE="${CP4BA_INST_CACMS_CAS_ADMIN_KEY_PASS_CERT}" \
+    --from-file=admin_key.pem="${_CACMS_TMP_PEM}" 2>/dev/null 1>/dev/null
 
   oc label secret -n ${CP4BA_INST_NAMESPACE} ibm-content-assistant-admin-key-secret cas.ibm.com/backup-type=mandatory 2> /dev/null 1> /dev/null
 
+  rm "${_CACMS_TMP_PEM}" 2> /dev/null 1> /dev/null
 }
 
 #-----------------------------------------------------------------
@@ -220,36 +225,69 @@ waitCACMSClusterReady() {
 }
 
 #-----------------------------------------------------------------
+createResourceFromFile() {
+  _FNAME=$1
+  _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}" -name "${_FNAME}") 2>/dev/null
+  if [[ -f "${_FNAME_FULL_PATH}" ]]; then
+    log_info "Create CAS resource '${_FNAME}'"
+    oc create -f "${_FNAME_FULL_PATH}" 2>/dev/null 1>/dev/null
+  else
+    log_error "Cannot find file '${_FNAME}'"
+  fi
+}
+
+#-----------------------------------------------------------------
+updateNamespaceAndCreateResourceFromFile() {
+  _FNAME=$1
+  _NS=$2
+  _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}" -name "${_FNAME}") 2>/dev/null
+  if [[ -f "${_FNAME_FULL_PATH}" ]]; then
+    log_info "Create CAS resource '${_FNAME}' for namespace '${_NS}'"
+    cat "${_FNAME_FULL_PATH}" | sed 's/REPLACE_NAMESPACE/'${_NS}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
+  else
+    log_error "Cannot find file '${_FNAME}'"
+  fi
+}
+
+#-----------------------------------------------------------------
 installCACMSOperator() {
   log_info "Create CACMS operator"
 
   #----------------
-  oc create -f "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/cas_v1_cas_crd.yaml" 2>/dev/null 1>/dev/null
-  oc create -f "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/rbac/service_account.yaml" 2>/dev/null 1>/dev/null
-  oc create -f "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/rbac/role.yaml" 2>/dev/null 1>/dev/null
-  oc create -f "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/rbac/role_binding.yaml" 2>/dev/null 1>/dev/null  
-  oc create -f "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/catalogsource.yaml" 2>/dev/null 1>/dev/null
 
-  #----------------
-  _OG_COUNT=$(oc get operatorgroups.operators.coreos.com -n ${CP4BA_INST_NAMESPACE} --no-headers | wc -l)
-  if [[ $_OG_COUNT -eq 0 ]]; then
-    cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/operator_group.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
-  fi
-
-  #----------------
-  cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/subscription.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
-
-  while true;
-  do
-    _CACMS_OPERATOR_POD=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep ibm-content-assistant-operator | awk '{print $1}')
-    if [[ ! -z "${_CACMS_OPERATOR_POD}" ]]; then
-      _CACMS_OPERATOR_STATUS=$(oc get pod -n ${CP4BA_INST_NAMESPACE} ${_CACMS_OPERATOR_POD} -o jsonpath="{.status.phase}"  2>/dev/null)
-      if [[ "${_CACMS_OPERATOR_STATUS}" = "Running" ]]; then
-        break
-      fi
+  if [[ ! -z "${CP4BA_INST_CACMS_PACKAGE_FOLDER}" ]]; then
+    createResourceFromFile "cas_v1_cas_crd.yaml"
+    createResourceFromFile "service_account.yaml"
+    createResourceFromFile "role.yaml"
+    createResourceFromFile "role_binding.yaml"
+    createResourceFromFile "catalogsource.yaml"
+    
+    #----------------
+    _OG_COUNT=$(oc get operatorgroups.operators.coreos.com -n ${CP4BA_INST_NAMESPACE} --no-headers 2>/dev/null | wc -l)
+    if [[ $_OG_COUNT -eq 0 ]]; then
+      # cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/operator_group.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
+      updateNamespaceAndCreateResourceFromFile "operator_group.yaml" "${CP4BA_INST_NAMESPACE}"
     fi
-  done
 
+    #----------------
+    # cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/subscription.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
+    updateNamespaceAndCreateResourceFromFile "subscription.yaml" "${CP4BA_INST_NAMESPACE}"
+
+    log_info "Wait for 'ibm-content-assistant-operator' pod readiness"
+    while true;
+    do
+      _CACMS_OPERATOR_POD=$(oc get pod -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep ibm-content-assistant-operator | awk '{print $1}')
+      if [[ ! -z "${_CACMS_OPERATOR_POD}" ]]; then
+        _CACMS_OPERATOR_STATUS=$(oc get pod -n ${CP4BA_INST_NAMESPACE} ${_CACMS_OPERATOR_POD} -o jsonpath="{.status.phase}"  2>/dev/null)
+        if [[ "${_CACMS_OPERATOR_STATUS}" = "Running" ]]; then
+          break
+        fi
+      fi
+    done
+  else
+    log_error "Cannot find operators definition files using folder '${CP4BA_INST_CACMS_PACKAGE_FOLDER}'"
+    exit 1
+  fi
 }
 
 #-----------------------------------------------------------------
@@ -307,6 +345,394 @@ cacmsRemoveResources() {
 }
 
 #-----------------------------------------------------------------
+cacmsDeployAIServices() {
+  log_info "Deploy CCXAIServices"
+
+  _ERR=0
+  if [[ -z "${CP4BA_INST_SECRET_NAME_GLOBAL_CA}" ]]; then
+    _ERR=1
+  fi
+  if [[ -z "${CP4BA_INST_SECRET_NAME_DEFAULT_CA}" ]]; then
+    _ERR=1
+  fi
+  if [[ $_ERR -eq 1 ]]; then
+    log_error "CP4BA_INST_SECRET_NAME_GLOBAL_CA and CP4BA_INST_SECRET_NAME_DEFAULT_CA secret names must be defined"
+    exit 1
+  fi
+
+  resourceExist "${CP4BA_INST_NAMESPACE}" "secret" "${CP4BA_INST_SECRET_NAME_GLOBAL_CA}"
+  if [ $? -eq 0 ]; then
+    log_error "Secret '${CP4BA_INST_SECRET_NAME_GLOBAL_CA}' not present in namespace '${CP4BA_INST_NAMESPACE}'"
+    _ERR=1
+  fi
+
+  resourceExist "${CP4BA_INST_NAMESPACE}" "secret" "${CP4BA_INST_SECRET_NAME_DEFAULT_CA}"
+  if [ $? -eq 0 ]; then
+    log_error "Secret '${CP4BA_INST_SECRET_NAME_DEFAULT_CA}' not present in namespace '${CP4BA_INST_NAMESPACE}'"
+    _ERR=1
+  fi
+  if [[ $_ERR -eq 1 ]]; then
+    log_error "This secret is created by 'cp4ba-create-secrets.sh' in different repo, may be you have to update al repositories from github"
+    exit 1
+  fi
+
+  oc delete ccxaiservices.ccxaiservices.operator.ibm.com -n ${CP4BA_INST_NAMESPACE} ai-services 2>/dev/null 1>/dev/null
+
+cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+apiVersion: ccxaiservices.operator.ibm.com/v1
+kind: CCXAIServices
+metadata:
+  name: ai-services
+  labels:
+    app.kubernetes.io/instance: ibm-ai-services-operator
+    app.kubernetes.io/managed-by: ibm-ai-services-operator
+    app.kubernetes.io/name: ibm-ai-services-operator
+    release: ${CP4BA_INST_CCXAI_APPVER}
+    cxaiservices.operator.ibm.com/backup-type: mandatory
+  namespace: "${CP4BA_INST_NAMESPACE}"
+spec:
+  license:
+    accept: true
+  appVersion: ${CP4BA_INST_CCXAI_APPVER}
+  shared_configuration:
+    sc_deployment_context: "CP4A"
+    image_pull_secrets:
+      - ibm-entitlement-key
+    sc_image_repository: cp.icr.io
+    root_ca_secret: icp4a-root-ca
+    sc_deployment_profile_size: "${CP4BA_INST_CCXAI_PROFILE_SIZE}"
+    sc_redis_enable: false
+    sc_vault_configuration:
+      enable_external_secret_store: false
+    sc_hugepages:
+      enabled: false
+      type: ""
+      value: ""
+    sc_enable_instana_metric_collection: false
+    sc_generate_sample_network_policies: false
+    trusted_certificate_list: ['${CP4BA_INST_SECRET_NAME_GLOBAL_CA}', '${CP4BA_INST_SECRET_NAME_DEFAULT_CA}']
+    storage_configuration:
+      sc_slow_file_storage_classname: "${CP4BA_INST_SC_FILE}"
+      sc_block_storage_classname: "${CP4BA_INST_SC_BLOCK}"
+    sc_is_multiple_az: true
+    sc_enable_pdb: false
+    show_sensitive_logs: true
+EOF
+
+}
+
+#-----------------------------------------------------------------
+waitAIServicesDeploymentReadiness() {
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsCreateMcpConfigMap() {
+  log_info "Configuring MCP ConfigMap"
+
+  # crea cm core-mcp-override-custom-configmap
+  oc delete cm -n ${CP4BA_INST_NAMESPACE} core-mcp-override-custom-configmap 2>/dev/null 1>/dev/null
+
+cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: core-mcp-override-custom-configmap
+  namespace: "${CP4BA_INST_NAMESPACE}"
+data:
+  AUTH_MODE: "dual"
+  OIDC_CONFIG_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/ccxai/mcpserver/.well-known/openid-configuration"
+  OIDC_AUTHORIZATION_SERVER: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/idprovider/v1/auth"
+  OIDC_JWKS_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/auth/jwks"
+  OIDC_ISSUER: "KNOXSSO,https://127.0.0.1:443/idauth/oidc/endpoint/OP"
+  OIDC_REQUIRED_SCOPES: "openid,profile,email"
+  MCP_SERVER_BASE_URL: "https://core-mcp-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}"
+  IDP_CERT_PATH: ""
+EOF
+}
+
+#-----------------------------------------------------------------
+cacmsCreateProvidersConfigSecrets() {
+
+  log_info "Create secrets for watsonx GenAI provider"
+
+cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ibm-providers-config-secret
+  namespace: "${CP4BA_INST_NAMESPACE}"
+type: Opaque
+stringData:
+  providers_config.json: |
+    {
+      "active_llm": "watsonx_ai",
+      "llms": {
+        "watsonx_ai": {
+          "provider": "watsonx",
+          "api_key": "${CP4BA_INST_CCXAI_API_KEY}",
+          "model": "${CP4BA_INST_CCXAI_MODEL_NAME}",
+          "max_completion_tokens": ${CP4BA_INST_CCXAI_LLM_MAX_COMPLETION_TOKENS},
+          "temperature": ${CP4BA_INST_CCXAI_LLM_TEMPERATURE},
+          "url": "${CP4BA_INST_CCXAI_PROVIDER_URL}",
+          "deployment_mode": "${CP4BA_INST_CCXAI_DEPLOYMENT_MODE}",
+          "project_id": "${CP4BA_INST_CCXAI_PRJ_ID}"
+        }
+      }
+    }
+EOF
+
+
+cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mcp-oauth-client-secret
+  namespace: "${CP4BA_INST_NAMESPACE}"
+type: Opaque
+stringData:
+  client_id: "cpmanager-client"
+  client_secret: "${CP4BA_INST_PAKBA_ADMIN_PWD}"
+EOF
+
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesMetadataCheckPackages() {
+
+  if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" || ! -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" ]]; then
+    log_error "Cannot find installation file 'CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH=${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
+    exit 1
+  fi
+
+  if [[ ! -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
+    if [[ ! -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
+      log_error "Cannot find installation fix file 'CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH=${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
+      exit 1
+    fi
+  fi
+
+  if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+    log_error "Target folder 'CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH' not defined"
+    exit 1
+  else
+    mkdir -p "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
+    if [[ ! -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+      log_error "Cannot create folder '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+      exit 1
+    fi
+  fi
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesMetadataExtractPackages() {
+
+  log_info "Unpacking base package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
+  unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
+  if [[ -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
+    log_info "Unpacking fix package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
+    unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
+  fi
+
+  log_info "Prepared installation package in folder '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesMetadataRemovePackage() {
+  log_info "Remove temporary contents from '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+  if [[ ! -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+    if [[ -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+      rm -fr "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
+    fi
+  fi
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesMetadataCopyToCPEPod() {
+  log_info "Copy metadata to CPE pod"
+
+  _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
+  IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
+  unset IFS
+
+  if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
+    log_error "Cannot obtain OCP cluster domain name"
+    exit 1
+  fi
+
+  _SRC_FOLDER="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
+  # KO per certificato _SERVICE_NAME="https://${CP4BA_INST_CR_NAME}-cpe-svc.${CP4BA_INST_NAMESPACE}.svc.cluster.local:9443/cpe/wsi/FNCEWS40MTOM"
+  _SERVICE_NAME="http://127.0.0.1:9080/wsi/FNCEWS40MTOM"
+  _DOMAIN_NAME="P8DOMAIN"
+
+  # search cpe-deploy pod
+  # "${CP4BA_INST_CR_NAME}-cpe-deploy-"
+  _CPE_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-cpe-deploy-" | head -n 1 | awk '{print $1}')
+  if [[ ! -z "${_CPE_POD_NAME}" ]]; then
+
+    log_info "Working on CPE pod '${_CPE_POD_NAME}' at '/tmp/ccx-ai-services-metadata'"
+
+
+cat <<EOF > ${_SRC_FOLDER}/run-config.sh
+#!/bin/bash
+cd /tmp/ccx-ai-services-metadata 
+./ccx_ai_metadata.sh create CE_metadata.xml
+./ccx_ai_metadata.sh insert MessageLoader.xml
+echo "Last run of run-config.sh - $(date)" >> /tmp/run-config.log
+exit 0
+EOF
+
+    # copy utility script into pod
+    oc cp ${_SRC_FOLDER}/run-config.sh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ccx-ai-services-metadata/ 2>/dev/null 1>/dev/null
+    oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} chmod +x /tmp/ccx-ai-services-metadata/run-config.sh 2>/dev/null 1>/dev/null
+
+    _TMP_LOCAL_ECM_PROPS="${_SRC_FOLDER}/ccx-ai-services-metadata/data/ECMPopulation.properties"
+    _BACKUP_ORIG_CONTENT="${_SRC_FOLDER}/ccx-ai-services-metadata/data/ECMPopulation.properties.original"
+    cp ${_SRC_FOLDER}/ccx-ai-services-metadata/data/ECMPopulation.properties "${_BACKUP_ORIG_CONTENT}"
+
+    IFS=","
+    _OBJECT_STORES=()
+    read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
+    # loop for OS names
+    for _OBJSTORE_NAME in ${_OBJECT_STORES[@]}; 
+    do 
+      # _STORAGE_POLICY_NAME="Default Database Storage Policy" # if CONTENT
+      _STORAGE_POLICY_NAME="Default ASA Storage Policy"
+
+      log_info "Create metadata into '${_OBJSTORE_NAME}' object store"
+
+      # update ECMPopulation.properties
+      cat ${_BACKUP_ORIG_CONTENT} | sed 's#http://<server>/wsi/FNCEWS40MTOM/#'${_SERVICE_NAME}'#g' \
+        | sed 's/psi.UserName=/psi.UserName='${CP4BA_INST_PAKBA_ADMIN_USER}'/g' \
+        | sed 's/psi.Password=/psi.Password='${CP4BA_INST_PAKBA_ADMIN_PWD}'/g' \
+        | sed 's/psi.ObjectStoreName=/psi.ObjectStoreName='${_OBJSTORE_NAME}'/g' \
+        | sed 's/psi.DomainName=/psi.DomainName='${_DOMAIN_NAME}'/g' \
+        | sed 's/pop.ExistingStoragePolicyName=/pop.ExistingStoragePolicyName=Default ASA Storage Policy/g' \
+        > "${_TMP_LOCAL_ECM_PROPS}"
+
+      # copy metadata folder into pod
+      oc cp "${_SRC_FOLDER}/ccx-ai-services-metadata" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ 2>/dev/null 1>/dev/null
+      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} chmod +x /tmp/ccx-ai-services-metadata/ccx_ai_metadata.sh 2>/dev/null 1>/dev/null
+
+
+      # exec metadata script
+      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} /tmp/ccx-ai-services-metadata/run-config.sh 2>/dev/null 1>/dev/null
+      
+      # restore original .properties
+      cp "${_BACKUP_ORIG_CONTENT}" "${_TMP_LOCAL_ECM_PROPS}"
+
+    done
+
+    # delete metadata from pod
+    if [[ "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_REMOVE_FROM_POD_AFTER_CONFIG}" = "true" ]]; then
+      log_info "Remove package and logs from pod '${_CPE_POD_NAME}'"
+      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} rm -fr /tmp/ccx-ai-services-metadata 2>/dev/null 1>/dev/null
+    fi
+    # remove backup from local f.s.
+    rm "${_BACKUP_ORIG_CONTENT}"
+
+    # remove script from local f.s.
+    rm ${_SRC_FOLDER}/run-config.sh    
+
+  else
+    log_error "Cannot find any CPE pod."
+    exit 1
+  fi
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesPluginCopyToNAVPod() {
+  log_info "Copy plugin to Navigator pod"
+
+  # search navigator pod
+
+  # copy the local file …/ccxaitools/genaiAgentPlugin.jar to /opt/ibm/plugins/genaiAgentPlugin.jar in the ICN pod
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesPluginConfigureNavigator() {
+  log_info "Configure plugin for Navigator"
+
+  # configure plugin
+    # Sends a POST to https://cpd-<namespace>.<apps_endpoint_domain>/icn/navigator/admin/v1/plugins with these parameters:
+    #   A Bearer zen_token for authentication and a JSON body.
+    #   Body: id: GenAIAgentPlugin, jar file /opt/ibm/plugins/genaiAgentPlugin.jar with validateChecksum: false, orderIndex: 1, and configuration set to the string {"serverUrl":"https://cpd-<ns>.<domain>/reasoningservice/"}.
+    #   validate_certs: false skips TLS verification.
+    #   status_code accepts 200 (created) and 409 (the plugin already exists), which makes the task re-runnable.  
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesPluginConfigureNavigatorDesktops() {
+  log_info "Configure desktops for Navigator"
+
+  # /home/marco/jdusek/cloud-pak-deployer/automation-roles/50-install-cloud-pak/cp4ba/cp4ba-core/tasks/postdeploy/ccxai-configure-desktop.yml
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAIServicesSetupMetadataPluginDesktops() {
+  # check package + fix
+  cacmsAIServicesMetadataCheckPackages
+  
+  # unzip packages
+  cacmsAIServicesMetadataExtractPackages
+
+  # configure metadata into CPE pod
+  cacmsAIServicesMetadataCopyToCPEPod
+
+  # copy plugin into Navigator pod
+  cacmsAIServicesPluginCopyToNAVPod
+
+  # configure plugin into Navigator pod
+  cacmsAIServicesPluginConfigureNavigator
+
+  # configure navigator desktops
+  cacmsAIServicesPluginConfigureNavigatorDesktops
+
+  # remove temp folder
+  cacmsAIServicesMetadataRemovePackage
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+# https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
+cacmsAIServiceSetup() {
+  log_info "Configuring AI Services"
+
+  _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
+  IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
+  unset IFS
+
+  if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
+    log_error "Cannot obtain OCP cluster domain name"
+    exit 1
+  fi
+
+  cacmsCreateProvidersConfigSecrets
+
+  cacmsCreateMcpConfigMap
+
+  cacmsDeployAIServices
+
+  waitAIServicesDeploymentReadiness
+
+  cacmsAIServicesSetupMetadataPluginDesktops  
+}
+
+#-----------------------------------------------------------------
 cacmsSetup() {
   installCACMSOperator
   createCACMSSecrets
@@ -316,6 +742,7 @@ cacmsSetup() {
   waitCACMSClusterReady
 }
 
+#-----------------------------------------------------------------
 downloadOrVerifyPackage() {
   if [[ ! -z "${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}" ]]; then
     _OLOC=$(pwd)
@@ -324,11 +751,15 @@ downloadOrVerifyPackage() {
     cd $_TMP_PCKG_FOLDER
     curl -sk -LO https://github.com/ibm-ecm/ibm-content-assistant-client-managed-software/archive/refs/heads/${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip 2>/dev/null 1>/dev/null 
 
-    unzip ./${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip 2>/dev/null 1>/dev/null 
+    if [[ -f "./${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip" ]]; then
+      unzip ./${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip 2>/dev/null 1>/dev/null 
 
-    _IS_DYNAMIC_PACKAGE=1
-    export CP4BA_INST_CACMS_PACKAGE_FOLDER="${_TMP_PCKG_FOLDER}/ibm-content-assistant-client-managed-software-${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}"
-    rm ./${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip 2>/dev/null 1>/dev/null 
+      _IS_DYNAMIC_PACKAGE=1
+      export CP4BA_INST_CACMS_PACKAGE_FOLDER="${_TMP_PCKG_FOLDER}/ibm-content-assistant-client-managed-software-${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}"
+      rm ./${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip 2>/dev/null 1>/dev/null 
+    else
+      log_error "Download failed for file ${CP4BA_INST_CACMS_PACKAGE_DYNAMIC_DOWNLOAD_VER}.zip"
+    fi
     cd ${_OLOC}
   fi
 
@@ -342,6 +773,7 @@ downloadOrVerifyPackage() {
 
 }
 
+#-----------------------------------------------------------------
 removeDynamicPackage() {
   if [[ $_IS_DYNAMIC_PACKAGE -eq 1 ]]; then
     if [[ ! -z "${_TMP_PCKG_FOLDER}" && -d "${_TMP_PCKG_FOLDER}" ]]; then
@@ -354,14 +786,27 @@ removeDynamicPackage() {
 log_msg "=============================================================="
 setTemporaryFolder
 
-
 if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
+
+    # TEST
+    log_warning ">>> TEST CODE"
+    cacmsAIServicesSetupMetadataPluginDesktops
+    exit 0
+
     downloadOrVerifyPackage
     log_info "${_CLR_GREEN}Creating Content Assistant cluster in '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}' namespace${_CLR_NC}"
+    
     cacmsSetup
     log_info "${_CLR_GREEN}Content Assistant cluster is ready.${_CLR_NC}"
+    # log_warning ">>>>>>>>> SKIPPED FOR TEST ${_CLR_GREEN}Content Assistant cluster is ready.${_CLR_NC}"
+
+    cacmsAIServiceSetup
+    log_info "${_CLR_GREEN}Content Assistant AI Service is ready.${_CLR_NC}"
+
     removeDynamicPackage
+
+    # restartCPEDeployment
   else
     log_warning "Cannot install Content Assistant, variable CP4BA_INST_CACMS_INSTALL not defined or false."
   fi
