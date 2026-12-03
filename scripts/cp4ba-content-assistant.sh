@@ -228,7 +228,7 @@ waitCACMSClusterReady() {
 createResourceFromFile() {
   _FNAME=$1
   _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}" | grep -v "usage-metering" ) 2>/dev/null
-echo ">>> "$_FNAME_FULL_PATH
+
   if [[ -f "${_FNAME_FULL_PATH}" ]]; then
     log_info "Create CAS resource '${_FNAME}'"
     oc create -f "${_FNAME_FULL_PATH}" 2>/dev/null 1>/dev/null
