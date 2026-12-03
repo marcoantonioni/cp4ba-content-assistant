@@ -790,9 +790,9 @@ if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
 
     # TEST
-    log_warning ">>> TEST CODE"
-    cacmsAIServicesSetupMetadataPluginDesktops
-    exit 0
+    # log_warning ">>> TEST CODE"
+    # cacmsAIServicesSetupMetadataPluginDesktops
+    # exit 0
 
     downloadOrVerifyPackage
     log_info "${_CLR_GREEN}Creating Content Assistant cluster in '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}' namespace${_CLR_NC}"
