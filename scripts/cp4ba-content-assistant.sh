@@ -10,6 +10,7 @@ _FORCE=false
 _IS_DYNAMIC_PACKAGE=0
 _TMP_PCKG_FOLDER=""
 _CLUSTER_DOMAIN=""
+ZEN_TK=""
 
 #--------------------------------------------------------
 _CLR_RED="\033[0;31m"   #'0;31' is Red's ANSI color code
@@ -121,6 +122,50 @@ resourceExist () {
   return 1
 }
 
+#-------------------------------
+getClusterDomain() {
+  _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
+  IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
+  unset IFS
+
+  if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
+    log_error "Cannot obtain OCP cluster domain name"
+    exit 1
+  fi
+}
+
+#-------------------------------
+getAdminZenToken() {
+  _ROUTE_NAME="platform-id-provider"
+
+  # get admin URL
+  CONSOLE_HOST="https://"$(oc get route -n ${CP4BA_INST_NAMESPACE} ${_ROUTE_NAME} -o jsonpath="{.spec.host}")
+  PAK_HOST="https://"$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}")
+
+  if [[ -z "${CONSOLE_HOST}" || -z "${PAK_HOST}" ]]; then
+    log_error "Cannot obtain pak console url."
+    exit 1
+  fi
+
+  # get IAM access token
+  IAM_ACCESS_TK=$(curl -sk -X POST -H "Content-Type: application/x-www-form-urlencoded;charset=UTF-8" \
+        -d "grant_type=password&username=${CP4BA_INST_PAKBA_ADMIN_USER}&password=${CP4BA_INST_PAKBA_ADMIN_PWD}&scope=openid" \
+        ${CONSOLE_HOST}/idprovider/v1/auth/identitytoken | jq -r .access_token)
+  if [[ -z "${IAM_ACCESS_TK}" ]]; then
+    log_error "Cannot obtain IAM access token."
+    exit 1
+  fi
+
+  ZEN_TK=$(curl -sk "${PAK_HOST}/v1/preauth/validateAuth" -H "username:${CP4BA_INST_PAKBA_ADMIN_USER}" -H "iam-token: ${IAM_ACCESS_TK}" | jq -r .accessToken)
+  if [[ -z "${ZEN_TK}" ]]; then
+    log_error "Cannot obtain ZEN access token."
+    exit 1
+  fi
+
+  log_info "${_CLR_GREEN}Pak console: '${_CLR_YELLOW}${CONSOLE_HOST}${_CLR_GREEN}'${_CLR_NC}"
+  log_info "${_CLR_GREEN}Pak cpd console: '${_CLR_YELLOW}${PAK_HOST}${_CLR_GREEN}'${_CLR_NC}"
+  log_info "${_CLR_GREEN}Pak administrator: ${_CLR_YELLOW}${CP4BA_INST_PAKBA_ADMIN_USER}${_CLR_GREEN} / ${_CLR_YELLOW}${CP4BA_INST_PAKBA_ADMIN_PWD}${_CLR_NC}"
+}
 
 #-----------------------------------------------------------------
 createCACMSSecrets() {
@@ -131,7 +176,7 @@ createCACMSSecrets() {
 
   oc create secret generic -n ${CP4BA_INST_NAMESPACE} "${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_NAME}-vector-db-creds" \
     --from-literal=VECTOR_DATABASE_USER_ID="genai-service-user" \
-    --from-literal=VECTOR_DATABASE_USER_PASSWORD="${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_ADMIN_PASSWORD}" 2>/dev/null 1>/dev/null
+    --from-literal=VECTOR_DATABASE_USER_PASSWORD="${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_CP4BA_INST_PAKBA_ADMIN_PWDORD}" 2>/dev/null 1>/dev/null
 
   oc label secret -n ${CP4BA_INST_NAMESPACE} "${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_NAME}-vector-db-creds" cas.ibm.com/backup-type=mandatory 2> /dev/null 1> /dev/null
 
@@ -502,6 +547,14 @@ cacmsCreateProvidersConfigSecrets() {
 
   log_info "Create secrets for watsonx GenAI provider"
 
+  if [[ -z "${CP4BA_INST_CCXAI_API_KEY}" || 
+        -z "${CP4BA_INST_CCXAI_PRJ_ID}" ||
+        -z "${CP4BA_INST_CCXAI_MODEL_NAME}" ||
+        -z "${CP4BA_INST_CCXAI_PROVIDER_URL}"
+     ]]; then
+    log_error "Empty values for secret 'ibm-providers-config-secret', reasoning service need it, update secret with correct values"
+  fi
+
 cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
 apiVersion: v1
 kind: Secret
@@ -576,10 +629,23 @@ cacmsAIServicesMetadataCheckPackages() {
 cacmsAIServicesMetadataExtractPackages() {
 
   log_info "Unpacking base package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
+
+  if [[ ! -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" ]]; then
+    log_error "Cannot find installation package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
+    exit 1
+  fi
+
   unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
   if [[ -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
     log_info "Unpacking fix package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
     unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
+  else
+    if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
+      log_info "No fix package defined"
+    else
+      log_error "Cannot find installation fix package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
+      exit 1
+    fi
   fi
 
   log_info "Prepared installation package in folder '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
@@ -602,22 +668,11 @@ cacmsAIServicesMetadataRemovePackage() {
 cacmsAIServicesMetadataCopyToCPEPod() {
   log_info "Copy metadata to CPE pod"
 
-  _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
-  IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
-  unset IFS
-
-  if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
-    log_error "Cannot obtain OCP cluster domain name"
-    exit 1
-  fi
-
   _SRC_FOLDER="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
-  # KO per certificato _SERVICE_NAME="https://${CP4BA_INST_CR_NAME}-cpe-svc.${CP4BA_INST_NAMESPACE}.svc.cluster.local:9443/cpe/wsi/FNCEWS40MTOM"
   _SERVICE_NAME="http://127.0.0.1:9080/wsi/FNCEWS40MTOM"
   _DOMAIN_NAME="P8DOMAIN"
 
   # search cpe-deploy pod
-  # "${CP4BA_INST_CR_NAME}-cpe-deploy-"
   _CPE_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-cpe-deploy-" | head -n 1 | awk '{print $1}')
   if [[ ! -z "${_CPE_POD_NAME}" ]]; then
 
@@ -696,12 +751,24 @@ EOF
 
 #-----------------------------------------------------------------
 cacmsAIServicesPluginCopyToNAVPod() {
-  log_info "Copy plugin to Navigator pod"
+  log_info "Copy plugin to ICN pod"
+
+  _JAR_FILE="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}/genaiAgentPlugin.jar"
+  if [[ ! -f "${_JAR_FILE}" ]]; then
+    log_error "Cannot find jar file '${_JAR_FILE}'"
+    exit 1
+  fi
 
   # search navigator pod
+  _NAV_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-navigator-deploy-" | head -n 1 | awk '{print $1}')
+  if [[ ! -z "${_NAV_POD_NAME}" ]]; then
 
-  # copy the local file …/ccxaitools/genaiAgentPlugin.jar to /opt/ibm/plugins/genaiAgentPlugin.jar in the ICN pod
+    log_info "Working on ICN pod '${_NAV_POD_NAME}' at '/opt/ibm/plugins'"
 
+    # copy the local file to /opt/ibm/plugins/genaiAgentPlugin.jar in the ICN pod
+    oc cp "${_JAR_FILE}" -n ${CP4BA_INST_NAMESPACE} ${_NAV_POD_NAME}:/opt/ibm/plugins/genaiAgentPlugin.jar 2>/dev/null 1>/dev/null
+
+  fi
   return 0
 }
 
@@ -715,6 +782,34 @@ cacmsAIServicesPluginConfigureNavigator() {
     #   Body: id: GenAIAgentPlugin, jar file /opt/ibm/plugins/genaiAgentPlugin.jar with validateChecksum: false, orderIndex: 1, and configuration set to the string {"serverUrl":"https://cpd-<ns>.<domain>/reasoningservice/"}.
     #   validate_certs: false skips TLS verification.
     #   status_code accepts 200 (created) and 409 (the plugin already exists), which makes the task re-runnable.  
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
+
+  _DATA='{
+      "id": "GenAIAgentPlugin",
+      "pluginJar": {
+        "filePath": "/opt/ibm/plugins/genaiAgentPlugin.jar",
+        "validateChecksum": false
+      },
+      "orderIndex": 1,
+      "configuration": "{\"serverUrl\":\"https://cpd-'${CP4BA_INST_NAMESPACE}'.'${_CLUSTER_DOMAIN}'/reasoningservice/\"}"
+    }'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  _STATUS=$(echo $RESPONSE | jq .status)
+  if [[ "${_STATUS}" = "null" ]]; then
+    _P_ID=$(echo $RESPONSE | jq .plugin.id | sed 's/"//g')
+    _P_NAME=$(echo $RESPONSE | jq .plugin.name | sed 's/"//g')
+    _P_VER=$(echo $RESPONSE | jq .plugin.version | sed 's/"//g')
+    log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
+  else
+    if [[ "${_STATUS}" = "409" ]]; then
+      log_warning "Plugin 'GenAIAgentPlugin' already installed"
+    else
+      log_error "Plugin 'GenAIAgentPlugin' not installed, error code: ${_STATUS}"
+    fi
+  fi
 
   return 0
 }
@@ -737,10 +832,12 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   cacmsAIServicesMetadataExtractPackages
 
   # configure metadata into CPE pod
-  cacmsAIServicesMetadataCopyToCPEPod
+#  cacmsAIServicesMetadataCopyToCPEPod
 
   # copy plugin into Navigator pod
   cacmsAIServicesPluginCopyToNAVPod
+
+  getAdminZenToken
 
   # configure plugin into Navigator pod
   cacmsAIServicesPluginConfigureNavigator
@@ -833,18 +930,20 @@ removeDynamicPackage() {
 log_msg "=============================================================="
 setTemporaryFolder
 
+getClusterDomain
+
 if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
 
     #------------------------------------------------
     # TEST
-    #log_warning ">>> TEST CODE"
+    log_warning ">>> TEST CODE"
     
     #downloadOrVerifyPackage
     #installCACMSOperator
 
-    # cacmsAIServicesSetupMetadataPluginDesktops
-    #exit 0
+    cacmsAIServicesSetupMetadataPluginDesktops
+    exit 0
     #------------------------------------------------
 
     downloadOrVerifyPackage
