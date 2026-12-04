@@ -227,7 +227,22 @@ waitCACMSClusterReady() {
 #-----------------------------------------------------------------
 createResourceFromFile() {
   _FNAME=$1
-  _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}" | grep -v "usage-metering" ) 2>/dev/null
+  _IS_METERING=$2
+
+  if [[ "${_IS_METERING}" = "true" ]]; then
+    if [[ -d "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" ]]; then
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" -name "${_FNAME}") 2>/dev/null
+    else
+      log_warning "No usage-metering in installation package, skip '${_FNAME}' installation"
+      return 0
+    fi
+  else
+    if [[ -d "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" ]]; then
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}" | grep -v "usage-metering" ) 2>/dev/null
+    else
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}") 2>/dev/null
+    fi
+  fi
 
   if [[ -f "${_FNAME_FULL_PATH}" ]]; then
     log_info "Create CAS resource '${_FNAME}'"
@@ -241,7 +256,23 @@ createResourceFromFile() {
 updateNamespaceAndCreateResourceFromFile() {
   _FNAME=$1
   _NS=$2
-  _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}" -name "${_FNAME}" | grep -v "usage-metering" ) 2>/dev/null
+  _IS_METERING=$3
+
+  if [[ "${_IS_METERING}" = "true" ]]; then
+    if [[ -d "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" ]]; then
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" -name "${_FNAME}") 2>/dev/null
+    else
+      log_warning "No usage-metering in installation package, skip '${_FNAME}' installation"
+      return 0
+    fi
+  else
+    if [[ -d "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/usage-metering" ]]; then
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}" | grep -v "usage-metering" ) 2>/dev/null
+    else
+      _FNAME_FULL_PATH=$(find "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors" -name "${_FNAME}") 2>/dev/null
+    fi
+  fi
+
   if [[ -f "${_FNAME_FULL_PATH}" ]]; then
     log_info "Create CAS resource '${_FNAME}' for namespace '${_NS}'"
     cat "${_FNAME_FULL_PATH}" | sed 's/REPLACE_NAMESPACE/'${_NS}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
@@ -255,6 +286,15 @@ installCACMSOperator() {
   log_info "Create CACMS operator"
 
   #----------------
+  if [[ "${CP4BA_INST_CACMS_INSTALL_USAGE_METERING}" = "true" ]]; then
+    # usage-metering
+    log_warning "Usage metering installation to be implemented"
+
+    # verify how to build secrets and adminurer
+    # createResourceFromFile "???" "${CP4BA_INST_CACMS_INSTALL_USAGE_METERING}"
+    
+    # updateNamespaceAndCreateResourceFromFile "???" "${CP4BA_INST_NAMESPACE}" "${CP4BA_INST_CACMS_INSTALL_USAGE_METERING}"
+  fi
 
   if [[ ! -z "${CP4BA_INST_CACMS_PACKAGE_FOLDER}" ]]; then
     createResourceFromFile "cas_v1_cas_crd.yaml"
@@ -266,12 +306,10 @@ installCACMSOperator() {
     #----------------
     _OG_COUNT=$(oc get operatorgroups.operators.coreos.com -n ${CP4BA_INST_NAMESPACE} --no-headers 2>/dev/null | wc -l)
     if [[ $_OG_COUNT -eq 0 ]]; then
-      # cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/operator_group.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
       updateNamespaceAndCreateResourceFromFile "operator_group.yaml" "${CP4BA_INST_NAMESPACE}"
     fi
 
     #----------------
-    # cat "${CP4BA_INST_CACMS_PACKAGE_FOLDER}/descriptors/content-assistant/op-olm/subscription.yaml" | sed 's/REPLACE_NAMESPACE/'${CP4BA_INST_NAMESPACE}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
     updateNamespaceAndCreateResourceFromFile "subscription.yaml" "${CP4BA_INST_NAMESPACE}"
 
     log_info "Wait for 'ibm-content-assistant-operator' pod readiness"
@@ -394,6 +432,13 @@ metadata:
 spec:
   license:
     accept: true
+
+# ????????????????????????????????????????????????????????????????
+#  core_mcp_server_configuration:
+#    custom_configmap:
+#      - is_env: true
+#        name: core-mcp-override-custom-configmap
+
   appVersion: ${CP4BA_INST_CCXAI_APPVER}
   shared_configuration:
     sc_deployment_context: "CP4A"
@@ -578,6 +623,9 @@ cacmsAIServicesMetadataCopyToCPEPod() {
 
     log_info "Working on CPE pod '${_CPE_POD_NAME}' at '/tmp/ccx-ai-services-metadata'"
 
+    # copy metadata folder into pod
+    oc cp "${_SRC_FOLDER}/ccx-ai-services-metadata" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ 2>/dev/null 1>/dev/null
+    oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} chmod +x /tmp/ccx-ai-services-metadata/ccx_ai_metadata.sh 2>/dev/null 1>/dev/null
 
 cat <<EOF > ${_SRC_FOLDER}/run-config.sh
 #!/bin/bash
@@ -617,12 +665,10 @@ EOF
         > "${_TMP_LOCAL_ECM_PROPS}"
 
       # copy metadata folder into pod
-      oc cp "${_SRC_FOLDER}/ccx-ai-services-metadata" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ 2>/dev/null 1>/dev/null
-      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} chmod +x /tmp/ccx-ai-services-metadata/ccx_ai_metadata.sh 2>/dev/null 1>/dev/null
-
+      oc cp "${_TMP_LOCAL_ECM_PROPS}" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ccx-ai-services-metadata/data/ECMPopulation.properties 2>/dev/null 1>/dev/null
 
       # exec metadata script
-      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} /tmp/ccx-ai-services-metadata/run-config.sh 2>/dev/null 1>/dev/null
+      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} /tmp/ccx-ai-services-metadata/run-config.sh # 2>/dev/null 1>/dev/null
       
       # restore original .properties
       cp "${_BACKUP_ORIG_CONTENT}" "${_TMP_LOCAL_ECM_PROPS}"
@@ -790,10 +836,16 @@ setTemporaryFolder
 if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
 
+    #------------------------------------------------
     # TEST
-    # log_warning ">>> TEST CODE"
+    #log_warning ">>> TEST CODE"
+    
+    #downloadOrVerifyPackage
+    #installCACMSOperator
+
     # cacmsAIServicesSetupMetadataPluginDesktops
-    # exit 0
+    #exit 0
+    #------------------------------------------------
 
     downloadOrVerifyPackage
     log_info "${_CLR_GREEN}Creating Content Assistant cluster in '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}' namespace${_CLR_NC}"
