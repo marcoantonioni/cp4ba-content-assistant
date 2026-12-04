@@ -668,7 +668,7 @@ EOF
       oc cp "${_TMP_LOCAL_ECM_PROPS}" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ccx-ai-services-metadata/data/ECMPopulation.properties 2>/dev/null 1>/dev/null
 
       # exec metadata script
-      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} /tmp/ccx-ai-services-metadata/run-config.sh # 2>/dev/null 1>/dev/null
+      oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} /tmp/ccx-ai-services-metadata/run-config.sh 2>/dev/null 1>/dev/null
       
       # restore original .properties
       cp "${_BACKUP_ORIG_CONTENT}" "${_TMP_LOCAL_ECM_PROPS}"
