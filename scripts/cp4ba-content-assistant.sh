@@ -122,6 +122,81 @@ resourceExist () {
   return 1
 }
 
+
+#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+# DUPLICATE from cp4ba-create-secrets.sh
+#-----------------------------------------------------------------
+createGlobalCACert() {
+  if [[ ! -z "${CP4BA_INST_SECRET_NAME_GLOBAL_CA}" ]]; then
+    _CERT_FOLDER_NAME="cert-${CP4BA_INST_SECRET_NAME_GLOBAL_CA}-$USER-$RANDOM"
+    _CRT_TARGET_FOLDER="${_INST_TMP_FOLDER}/${_CERT_FOLDER_NAME}"
+    mkdir -p "${_CRT_TARGET_FOLDER}"
+    ../../cp4ba-installations/scripts/cp4ba-create-certificates.sh -c $_CFG -t "${_CRT_TARGET_FOLDER}" -s "cp4ba-global" -l "cp4ba-global"
+    if [[ $? -eq 0 ]]; then
+
+      oc delete secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} 2>/dev/null 1>/dev/null
+
+      oc create secret -n ${CP4BA_INST_NAMESPACE} tls ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} --cert="${_CRT_TARGET_FOLDER}/client.cert" --key="${_CRT_TARGET_FOLDER}/client.key" 2>/dev/null 1>/dev/null
+
+      rm -fr "${_CRT_TARGET_FOLDER}"
+    else
+      log_error "Cannoyt create global certificate for secret '${CP4BA_INST_SECRET_NAME_GLOBAL_CA}'"
+      exit 1
+    fi
+  fi
+}
+
+#-----------------------------------------------------------------
+createDefaultCACert() {
+  if [[ ! -z "${CP4BA_INST_SECRET_NAME_DEFAULT_CA}" ]]; then
+    _INGRESCONTROLLER_NAME=$(oc get ingresscontrollers.operator.openshift.io -n openshift-ingress-operator --no-headers | awk '{print $1}')
+    if [[ ! -z "${_INGRESCONTROLLER_NAME}" ]]; then
+      _INGRESCONTROLLER_CERT_NAME=$(oc get ingresscontrollers.operator.openshift.io -n openshift-ingress-operator ${_INGRESCONTROLLER_NAME} -o jsonpath="{.spec.defaultCertificate.name}" | sed 's/"//g')
+      if [[ ! -z "${_INGRESCONTROLLER_CERT_NAME}" ]]; then
+        _SEC_KEY=$(oc get secret $_INGRESCONTROLLER_CERT_NAME -n openshift-ingress -o jsonpath="{.data.tls\.key}" | base64 -d)
+        _SEC_CRT=$(oc get secret $_INGRESCONTROLLER_CERT_NAME -n openshift-ingress -o jsonpath="{.data.tls\.crt}" | base64 -d)
+
+        if [[ ! -z "${_SEC_KEY}" && ! -z "_SEC_CRT" ]]; then
+          _FILE_PREFIX="cert-${CP4BA_INST_SECRET_NAME_DEFAULT_CA}-$USER-$RANDOM"
+          _KEY_FILE="${_INST_TMP_FOLDER}/${_FILE_PREFIX}.key"
+          _CRT_FILE="${_INST_TMP_FOLDER}/${_FILE_PREFIX}.crt"
+          echo "${_SEC_KEY}" > "${_KEY_FILE}"
+          echo "${_SEC_CRT}" > "${_CRT_FILE}"
+
+          oc delete secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} 2>/dev/null 1>/dev/null
+
+          oc create secret -n ${CP4BA_INST_NAMESPACE} tls ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} --cert="${_CRT_FILE}" --key="${_KEY_FILE}" 2>/dev/null 1>/dev/null
+
+          rm "${_KEY_FILE}"
+          rm "${_CRT_FILE}"
+        else
+          log_error "Cannot obtain cert/key for ingress certificate"
+          exit 1
+        fi
+      else
+        log_error "Cannot find ingress controller certificate name"
+        exit 1
+      fi
+    else
+      log_error "Cannot find ingress controller name"
+      exit 1
+    fi
+  fi
+}
+#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+#-------------------------------
+verifySecrets() {
+  _IS_SECRET_PRESENT=$(oc get secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} --no-headers 2>/dev/null | wc -l)
+  if [[ $_IS_SECRET_PRESENT -eq 0 ]]; then
+    createGlobalCACert
+  fi
+  _IS_SECRET_PRESENT=$(oc get secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} --no-headers 2>/dev/null | wc -l)
+  if [[ $_IS_SECRET_PRESENT -eq 0 ]]; then
+    createDefaultCACert
+  fi
+}
+
 #-------------------------------
 getClusterDomain() {
   _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
@@ -161,10 +236,6 @@ getAdminZenToken() {
     log_error "Cannot obtain ZEN access token."
     exit 1
   fi
-
-  log_info "${_CLR_GREEN}Pak console: '${_CLR_YELLOW}${CONSOLE_HOST}${_CLR_GREEN}'${_CLR_NC}"
-  log_info "${_CLR_GREEN}Pak cpd console: '${_CLR_YELLOW}${PAK_HOST}${_CLR_GREEN}'${_CLR_NC}"
-  log_info "${_CLR_GREEN}Pak administrator: ${_CLR_YELLOW}${CP4BA_INST_PAKBA_ADMIN_USER}${_CLR_GREEN} / ${_CLR_YELLOW}${CP4BA_INST_PAKBA_ADMIN_PWD}${_CLR_NC}"
 }
 
 #-----------------------------------------------------------------
@@ -176,7 +247,7 @@ createCACMSSecrets() {
 
   oc create secret generic -n ${CP4BA_INST_NAMESPACE} "${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_NAME}-vector-db-creds" \
     --from-literal=VECTOR_DATABASE_USER_ID="genai-service-user" \
-    --from-literal=VECTOR_DATABASE_USER_PASSWORD="${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_CP4BA_INST_PAKBA_ADMIN_PWDORD}" 2>/dev/null 1>/dev/null
+    --from-literal=VECTOR_DATABASE_USER_PASSWORD="${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_ADMIN_PASSWORD}" 2>/dev/null 1>/dev/null
 
   oc label secret -n ${CP4BA_INST_NAMESPACE} "${CP4BA_INST_OPENSEARCH_CUSTOM_CLUSTER_NAME}-vector-db-creds" cas.ibm.com/backup-type=mandatory 2> /dev/null 1> /dev/null
 
@@ -241,7 +312,11 @@ spec:
     sc_image_repository: cp.icr.io
     storage_configuration:
       sc_slow_file_storage_classname: ${CP4BA_INST_SC_FILE}
-    trusted_certificate_list: [ '${CP4BA_INST_OPENSEARCH_CUSTOM_CERT_SECRET_NAME}' ]
+    trusted_certificate_list:
+      - ${CP4BA_INST_CACMS_CAS_SECRET_NAME}
+      - ${CP4BA_INST_OPENSEARCH_CUSTOM_CERT_SECRET_NAME}
+      - ${CP4BA_INST_CCXAI_SECRET_NAME_GLOBAL_CA}
+      - ${CP4BA_INST_CCXAI_SECRET_NAME_DEFAULT_CA}
   vector_database:
     vector_database_auth_type: BASICAUTH
     vector_database_certificate: "${CP4BA_INST_OPENSEARCH_CUSTOM_CERT_SECRET_NAME}"
@@ -664,6 +739,29 @@ cacmsAIServicesMetadataRemovePackage() {
   return 0
 }
 
+_waitDeploymentReady() {
+  _DEPLOYMENT_NAME=$1
+
+  while true; do
+    resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
+    if [[ $? -eq 1 ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  while true; do
+    _DEPL_STATUS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}")
+    _READY_REPLICAS=$(echo $_DEPL_STATUS | jq .readyReplicas)
+    _REPLICAS=$(echo $_DEPL_STATUS | jq .replicas)
+    if [[ "${_READY_REPLICAS}" = "${_REPLICAS}" ]]; then
+      break
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 #-----------------------------------------------------------------
 cacmsAIServicesMetadataCopyToCPEPod() {
   log_info "Copy metadata to CPE pod"
@@ -671,6 +769,8 @@ cacmsAIServicesMetadataCopyToCPEPod() {
   _SRC_FOLDER="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
   _SERVICE_NAME="http://127.0.0.1:9080/wsi/FNCEWS40MTOM"
   _DOMAIN_NAME="P8DOMAIN"
+
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-cpe-deploy"
 
   # search cpe-deploy pod
   _CPE_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-cpe-deploy-" | head -n 1 | awk '{print $1}')
@@ -759,6 +859,8 @@ cacmsAIServicesPluginCopyToNAVPod() {
     exit 1
   fi
 
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
+
   # search navigator pod
   _NAV_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-navigator-deploy-" | head -n 1 | awk '{print $1}')
   if [[ ! -z "${_NAV_POD_NAME}" ]]; then
@@ -776,13 +878,6 @@ cacmsAIServicesPluginCopyToNAVPod() {
 cacmsAIServicesPluginConfigureNavigator() {
   log_info "Configure plugin for Navigator"
 
-  # configure plugin
-    # Sends a POST to https://cpd-<namespace>.<apps_endpoint_domain>/icn/navigator/admin/v1/plugins with these parameters:
-    #   A Bearer zen_token for authentication and a JSON body.
-    #   Body: id: GenAIAgentPlugin, jar file /opt/ibm/plugins/genaiAgentPlugin.jar with validateChecksum: false, orderIndex: 1, and configuration set to the string {"serverUrl":"https://cpd-<ns>.<domain>/reasoningservice/"}.
-    #   validate_certs: false skips TLS verification.
-    #   status_code accepts 200 (created) and 409 (the plugin already exists), which makes the task re-runnable.  
-
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
 
   _DATA='{
@@ -792,7 +887,7 @@ cacmsAIServicesPluginConfigureNavigator() {
         "validateChecksum": false
       },
       "orderIndex": 1,
-      "configuration": "{\"serverUrl\":\"https://cpd-'${CP4BA_INST_NAMESPACE}'.'${_CLUSTER_DOMAIN}'/reasoningservice/\"}"
+      "configuration": "{\"serverUrl\":\"https://cpd-'${CP4BA_INST_NAMESPACE}'.apps.'${_CLUSTER_DOMAIN}'/reasoningservice/\"}"
     }'
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
@@ -808,6 +903,7 @@ cacmsAIServicesPluginConfigureNavigator() {
       log_warning "Plugin 'GenAIAgentPlugin' already installed"
     else
       log_error "Plugin 'GenAIAgentPlugin' not installed, error code: ${_STATUS}"
+      echo $RESPONSE
     fi
   fi
 
@@ -819,6 +915,12 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
   log_info "Configure desktops for Navigator"
 
   # /home/marco/jdusek/cloud-pak-deployer/automation-roles/50-install-cloud-pak/cp4ba/cp4ba-core/tasks/postdeploy/ccxai-configure-desktop.yml
+
+#    url: "https://cpd-{{ cp4ba_project_name }}.{{ apps_endpoint_domain }}/icn/navigator/admin/v1/desktops/{{ item.desktopId }}"
+#    method: GET
+#    headers:
+#      Accept: application/json
+#      Authorization: "Bearer {{ zen_token }}"
 
   return 0
 }
@@ -832,7 +934,7 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   cacmsAIServicesMetadataExtractPackages
 
   # configure metadata into CPE pod
-#  cacmsAIServicesMetadataCopyToCPEPod
+  cacmsAIServicesMetadataCopyToCPEPod
 
   # copy plugin into Navigator pod
   cacmsAIServicesPluginCopyToNAVPod
@@ -878,6 +980,7 @@ cacmsAIServiceSetup() {
 
 #-----------------------------------------------------------------
 cacmsSetup() {
+  verifySecrets
   installCACMSOperator
   createCACMSSecrets
   waitOpenSearchClusterReady
@@ -927,6 +1030,15 @@ removeDynamicPackage() {
   fi
 }
 
+#-----------------------------------------------------------------
+checkPrerequisites() {
+  resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
+  if [[ $? -eq 0 ]]; then
+    log_error "CPE deployment not found, cannot install CACMS without CPE."
+    exit 1
+  fi
+}
+
 log_msg "=============================================================="
 setTemporaryFolder
 
@@ -937,14 +1049,16 @@ if [[ "${_CMD}" = "install" ]]; then
 
     #------------------------------------------------
     # TEST
-    log_warning ">>> TEST CODE"
+    #log_warning ">>> TEST CODE"
     
     #downloadOrVerifyPackage
     #installCACMSOperator
 
-    cacmsAIServicesSetupMetadataPluginDesktops
-    exit 0
+    #cacmsAIServicesSetupMetadataPluginDesktops
+    #exit 0
     #------------------------------------------------
+
+    checkPrerequisites
 
     downloadOrVerifyPackage
     log_info "${_CLR_GREEN}Creating Content Assistant cluster in '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}' namespace${_CLR_NC}"
