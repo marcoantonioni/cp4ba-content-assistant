@@ -1032,8 +1032,25 @@ removeDynamicPackage() {
 
 #-----------------------------------------------------------------
 checkPrerequisites() {
-  resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
-  if [[ $? -eq 0 ]]; then
+  _ERROR=0
+  _LOOP=0
+  _LOOP_LIMIT=60
+  log_info "Wait CPE deployment"
+  while true; 
+  do
+    resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${CP4BA_INST_CR_NAME}-cpe-deploy"
+    if [[ $? -eq 1 ]]; then
+      return 0
+    fi
+    if [[ $_LOOP -eq $_LOOP_LIMIT ]]; then
+      _ERROR=1
+      break
+    fi
+    sleep 5
+    _LOOP=$((_LOOP + 1))
+  done
+
+  if [[ $_ERROR -eq 1 ]]; then
     log_error "CPE deployment not found, cannot install CACMS without CPE."
     exit 1
   fi
