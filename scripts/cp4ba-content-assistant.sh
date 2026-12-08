@@ -1140,6 +1140,77 @@ checkPrerequisites() {
   fi
 }
 
+#------------------------------------------------------
+testGraphQL_QueryDocument() {
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+
+# "symbolicName": "MYOS1",
+# "id": "{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
+# 
+# "symbolicName": "MYOS2",
+# "id": "{430AE5C7-F469-47A2-89EE-15290A056EE5}"
+
+  _OS_ID="{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
+  _DATA='{
+    "query": "{
+      classDescription (repositoryIdentifier: \"'${_OS_ID}'\" identifier: \"Document\") {
+        displayName,
+        descriptiveText,
+        name,
+        id,
+        immediateSubclassDescriptions {
+          id,
+          displayName
+        }
+      }
+    }"
+  }'
+
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  echo $RESPONSE | jq .
+
+  return 0
+}
+
+testGraphQL_EnableGenAI() {
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+
+  _OS_ID="{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        classIdentifier: \"GenaiConfiguration\"
+        identifier: \"{E062708C-0000-C817-9209-7AA8350812CF}\"
+        properties: [
+          {GenaiAccessCode: \"ClientManaged\"},
+          {GenaiServiceUrl: \"https://content-assistant-svc.'${CP4BA_INST_NAMESPACE}'.svc.cluster.local:9443\"},
+          {GenaiLLMDefaultModel: \"openai/gpt-oss-120b\"},
+          {GenaiEmbeddingModelName: \"intfloat/multilingual-e5-large\"},
+          {GenaiPreferredIndexingExtractFormat: \"markdown\"},
+          {GenaiPreferredInferenceExtractFormat: \"markdown\"},
+          {GenaiPreferredSummaryExtractFormat: \"markdown\"}
+        ]
+        actions: [{type: UPDATE}]
+      ) {
+        properties(includes: [\"GenaiAccessCode\",\"GenaiServiceUrl\", \"GenaiLLMDefaultModel\", \"GenaiEmbeddingModelName\"]) {
+          alias
+          value
+        }
+      }
+    }"
+  }'
+echo $_DATA | jq .  
+  RESPONSE=$(curl -vk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  echo $RESPONSE | jq .
+
+  return 0
+
+}
+
 log_msg "=============================================================="
 log_info "Content Assistant configuration in namespace '${CP4BA_INST_NAMESPACE}'"
 setTemporaryFolder
@@ -1164,7 +1235,10 @@ if [[ "${_CMD}" = "install" ]]; then
     
     #cacmsAIServicesPluginConfigureNavigatorDesktops
     
-    #exit 0
+    #testGraphQL_QueryDocument
+    #testGraphQL_EnableGenAI
+
+    exit 0
     #------------------------------------------------
 
     checkPrerequisites
