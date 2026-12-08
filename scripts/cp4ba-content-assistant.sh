@@ -202,9 +202,8 @@ getClusterDomain() {
   _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
   IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
   unset IFS
-
   if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
-    log_error "Cannot obtain OCP cluster domain name"
+    log_error "Cannot obtain OCP cluster domain name using 'cpd' route in '${CP4BA_INST_NAMESPACE}'"
     exit 1
   fi
 }
@@ -553,11 +552,10 @@ spec:
   license:
     accept: true
 
-# ????????????????????????????????????????????????????????????????
-#  core_mcp_server_configuration:
-#    custom_configmap:
-#      - is_env: true
-#        name: core-mcp-override-custom-configmap
+  core_mcp_server_configuration:
+    custom_configmap:
+      - is_env: true
+        name: core-mcp-override-custom-configmap
 
   appVersion: ${CP4BA_INST_CCXAI_APPVER}
   shared_configuration:
@@ -739,6 +737,7 @@ cacmsAIServicesMetadataRemovePackage() {
   return 0
 }
 
+#-----------------------------------------------------------------
 _waitDeploymentReady() {
   _DEPLOYMENT_NAME=$1
 
@@ -751,11 +750,13 @@ _waitDeploymentReady() {
   done
 
   while true; do
-    _DEPL_STATUS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}")
-    _READY_REPLICAS=$(echo $_DEPL_STATUS | jq .readyReplicas)
-    _REPLICAS=$(echo $_DEPL_STATUS | jq .replicas)
-    if [[ "${_READY_REPLICAS}" = "${_REPLICAS}" ]]; then
-      break
+    _READY_REPLICAS=$(oc get deployment -n cp4ba-baw-cacms-auth-sandbox icp4adeploy-navigator-deploy -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .readyReplicas)
+    _REPLICAS=$(oc get deployment -n cp4ba-baw-cacms-auth-sandbox icp4adeploy-navigator-deploy -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .replicas)
+    
+    if [[ ! -z "${_READY_REPLICAS}" ]]; then
+      if [[ "${_READY_REPLICAS}" = "${_REPLICAS}" ]]; then
+        break
+      fi
     fi
     sleep 1
   done
@@ -892,18 +893,20 @@ cacmsAIServicesPluginConfigureNavigator() {
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
 
-  _STATUS=$(echo $RESPONSE | jq .status)
-  if [[ "${_STATUS}" = "null" ]]; then
-    _P_ID=$(echo $RESPONSE | jq .plugin.id | sed 's/"//g')
-    _P_NAME=$(echo $RESPONSE | jq .plugin.name | sed 's/"//g')
-    _P_VER=$(echo $RESPONSE | jq .plugin.version | sed 's/"//g')
-    log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
+  # There may be a bug, in case of error the response payload is not well-formed JSON
+  #echo $RESPONSE
+
+  if [[ "${RESPONSE}" == *\"status\":409* ]]; then
+    log_warning "Plugin 'GenAIAgentPlugin' already installed"
   else
-    if [[ "${_STATUS}" = "409" ]]; then
-      log_warning "Plugin 'GenAIAgentPlugin' already installed"
+    if [[ "${RESPONSE}" == *\"status\"* ]]; then
+      log_error "Plugin 'GenAIAgentPlugin' not installed, error:"
+      log_error "${RESPONSE}"
     else
-      log_error "Plugin 'GenAIAgentPlugin' not installed, error code: ${_STATUS}"
-      echo $RESPONSE
+      _P_ID=$(echo $RESPONSE | jq .plugin.id | sed 's/"//g')
+      _P_NAME=$(echo $RESPONSE | jq .plugin.name | sed 's/"//g')
+      _P_VER=$(echo $RESPONSE | jq .plugin.version | sed 's/"//g')
+      log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
     fi
   fi
 
@@ -912,15 +915,102 @@ cacmsAIServicesPluginConfigureNavigator() {
 
 #-----------------------------------------------------------------
 cacmsAIServicesPluginConfigureNavigatorDesktops() {
+
   log_info "Configure desktops for Navigator"
 
-  # /home/marco/jdusek/cloud-pak-deployer/automation-roles/50-install-cloud-pak/cp4ba/cp4ba-core/tasks/postdeploy/ccxai-configure-desktop.yml
+  _DESKTOP_NAMES=()
+  IFS="," read -ra _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
+  unset IFS
 
-#    url: "https://cpd-{{ cp4ba_project_name }}.{{ apps_endpoint_domain }}/icn/navigator/admin/v1/desktops/{{ item.desktopId }}"
-#    method: GET
-#    headers:
-#      Accept: application/json
-#      Authorization: "Bearer {{ zen_token }}"
+  for _DNAME in ${_DESKTOP_NAMES[@]}; 
+  do 
+
+    log_info "Configuring desktop '${_DNAME}'"
+    url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -X GET "${url}")
+
+    _ERR_CODE=$(echo $RESPONSE | jq .code | sed 's/"//g' | sed 's/null//g')
+    _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+    if [[ -z "${_ERR_CODE}" && -z "${_ERR_STATUS}" ]]; then
+
+      # check GenAIAgentPlugin in 'enabledPluginIds'
+      _IDX=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq '.enabledPluginIds | index("GenAIAgentPlugin")' |sed 's/null//g')
+
+      if [[ -z "${_IDX}" ]]; then
+
+        log_info "Enable GenAIAgentPlugin for desktop '${_DNAME}'"
+
+        # add "GenAIAgentPlugin"
+        _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
+
+        _GEN_CFG=$(echo $_TMP_JSON | jq '.enabledPluginIds += [ "GenAIAgentPlugin" ]')
+        _DATA='{
+            "generalConfig": {
+              "pluginOptions": '$_GEN_CFG'
+            }
+          }'
+
+        url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+
+        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+        if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+          log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+          break
+        fi
+
+      else
+        log_info "GenAIAgentPlugin already enabled for desktop '${_DNAME}'"
+      fi
+
+
+      # check genaiAgentRepositorySearch in
+
+      _GENAI_REPOSEARCH=$(echo $RESPONSE | jq '.desktop.layoutConfig.features[] | select(.id=="genaiAgentRepositorySearch")')
+      if [[ -z "${_GENAI_REPOSEARCH}" ]]; then
+        log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
+
+        # se non presente aggiorna layout  
+        _DESK_DEF_REPO_ID=$(echo $RESPONSE | jq .desktop.defaultRepositoryId | sed 's/"//g')
+
+        _LAYOUT_FEATURES_UPDATED=$(echo $RESPONSE | jq '.desktop.layoutConfig.features += [ {
+                "id": "genaiAgentRepositorySearch",
+                "repositoryIds": ["'${_DNAME}'"],
+                "defaultRepositoryId": "'${_DESK_DEF_REPO_ID}'" }]')
+
+        _LAYOUT_FEATURES_NORMALIZED=$(echo $_LAYOUT_FEATURES_UPDATED | sed 's/EXPANDED_ON_SELECT/expandedOnSelect/g' \
+                                        | sed 's/DETAILS/details/g' \
+                                        | sed 's/MAGAZINE/magazine/g' \
+                                        | sed 's/FILMSTRIP/filmstrip/g')
+
+        _UPDATED_LAYOUT_CONFIG_SECTION=$(echo $_LAYOUT_FEATURES_NORMALIZED | jq '.desktop.layoutConfig')
+        _DATA='{
+              "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
+            }'
+
+        url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+
+        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+        if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+          log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+          break
+        fi
+
+      fi
+
+    else
+      log_warning "Desktop '${_DNAME}' not found."
+    fi
+  # end loop on desktops
+  done
 
   return 0
 }
@@ -953,19 +1043,13 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   return 0
 }
 
+
 #-----------------------------------------------------------------
 # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
 cacmsAIServiceSetup() {
   log_info "Configuring AI Services"
 
-  _CPD_FQDN=$(oc get route -n ${CP4BA_INST_NAMESPACE} cpd -o jsonpath="{.spec.host}" 2>/dev/null)
-  IFS="." read -r skipIt1 skipIt2 _CLUSTER_DOMAIN <<< "${_CPD_FQDN}"
-  unset IFS
-
-  if [[ -z "${_CLUSTER_DOMAIN}" ]]; then
-    log_error "Cannot obtain OCP cluster domain name"
-    exit 1
-  fi
+  getClusterDomain
 
   cacmsCreateProvidersConfigSecrets
 
@@ -1057,6 +1141,7 @@ checkPrerequisites() {
 }
 
 log_msg "=============================================================="
+log_info "Content Assistant configuration in namespace '${CP4BA_INST_NAMESPACE}'"
 setTemporaryFolder
 
 getClusterDomain
@@ -1066,12 +1151,19 @@ if [[ "${_CMD}" = "install" ]]; then
 
     #------------------------------------------------
     # TEST
-    #log_warning ">>> TEST CODE"
+    #log_warning ">>> TEST CODE"    
+    #getAdminZenToken
+    #getClusterDomain
+    
+    #cacmsAIServicesPluginConfigureNavigator
     
     #downloadOrVerifyPackage
     #installCACMSOperator
 
     #cacmsAIServicesSetupMetadataPluginDesktops
+    
+    #cacmsAIServicesPluginConfigureNavigatorDesktops
+    
     #exit 0
     #------------------------------------------------
 
