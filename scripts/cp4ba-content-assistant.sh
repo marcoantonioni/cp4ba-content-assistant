@@ -123,6 +123,298 @@ resourceExist () {
 }
 
 
+#------------------------------------------------------
+graphQlGetObjectStoreIdByName() {
+  _NAME=$1
+  _ID=""
+  _DATA='{
+    "query": "{
+      objectStore(identifier: \"'${_NAME}'\") {
+        id
+      }
+    }"
+  }'
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" \
+                -H 'Accept: application/json' \
+                -H 'Content-Type: application/json' \
+                -d "$_DATA" -X POST "${url}")
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    _ID=$(echo $RESPONSE | jq .data.objectStore.id | sed 's/"//g')
+  fi
+
+  echo $_ID
+}
+
+#------------------------------------------------------
+graphQlQueryDocumentClass() {
+  _OS_ID=$1
+  _CLASS_NAME=$2
+  _DATA='{
+    "query": "{
+      classDescription (repositoryIdentifier: \"'${_OS_ID}'\" identifier: \"'${_CLASS_NAME}'\") {
+        displayName,
+        descriptiveText,
+        name,
+        id,
+        immediateSubclassDescriptions {
+          id,
+          displayName
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  echo $RESPONSE
+}
+
+#------------------------------------------------------
+graphQlEnableGenAI() {
+  # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=extensions-genai
+
+  _OS_NAME=$1
+  _OS_ID=$2
+
+  if [[ -z "${_OS_NAME}" || -z "${_OS_ID}" ]]; then
+    log_error "Missing values for objectore, name '${_OS_NAME}' id '${_OS_ID}'"
+    return 1
+  fi
+
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        classIdentifier: \"GenaiConfiguration\"
+        identifier: \"{E062708C-0000-C817-9209-7AA8350812CF}\"
+        properties: [
+          {GenaiAccessCode: \"ClientManaged\"},
+          {GenaiServiceUrl: \"https://content-assistant-svc.'${CP4BA_INST_NAMESPACE}'.svc.cluster.local:9443\"},
+          {GenaiLLMDefaultModel: \"'${CP4BA_INST_CCXAI_MODEL_NAME}'\"},
+          {GenaiEmbeddingModelName: \"'${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}'\"},
+          {GenaiPreferredIndexingExtractFormat: \"markdown\"},
+          {GenaiPreferredInferenceExtractFormat: \"markdown\"},
+          {GenaiPreferredSummaryExtractFormat: \"markdown\"}
+        ]
+        actions: [{type: UPDATE}]
+      ) {
+        properties(includes: [\"GenaiAccessCode\",\"GenaiServiceUrl\", \"GenaiLLMDefaultModel\", \"GenaiEmbeddingModelName\"]) {
+          alias
+          value
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    log_info "Activated GenaiConfiguration for objectstore '${_OS_NAME}'/'${_OS_ID}'"
+    log_info "  AccessCode: ClientManaged"
+    log_info "  Service: content-assistant-svc"
+    log_info "  Default model: '${CP4BA_INST_CCXAI_MODEL_NAME}'"
+    log_info "  Embedding model: '${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}'"    
+  else
+    log_error "Cannot activate/modify GenaiConfiguration"
+    echo ${_ERRORS} | jq .
+    return 1
+  fi
+
+  return 0
+}
+
+#------------------------------------------------------
+graphQlGetPropertyDescriptionsSymName() {
+  _OS_NAME=$1
+  _CLASS_NAME=$2
+
+  _DATA='{
+    "query": "{
+      classDescription(
+        repositoryIdentifier: \"'${_OS_NAME}'\"
+        identifier: \"'${_CLASS_NAME}'\") 
+      {
+        id
+        propertyDescriptions(filter: {isHidden:false, isSystemOwned:false})
+        {
+          symbolicName
+        }    
+      }
+    }"
+  }'
+  echo $_DATA
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  echo ${RESPONSE} | jq .data.classDescription.propertyDescriptions[]
+}
+
+
+#------------------------------------------------------
+graphQlEnableVectorIndexingSubs() {
+  _OS_NAME=$1
+  _OS_ID=$2
+  _OBJ_DOCUMENT_CLASS_ID=$3
+  _CLASS_NAME=$4
+
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        properties: [
+          {DisplayName: \"Document Vector Index\"},
+          {IncludeSubclassesRequested: true},
+          {IsEnabled: true},
+          {IsSynchronous: true}
+        ]
+        objectProperties: [
+          {
+            identifier: \"EventAction\", objectReferenceValue: {
+              identifier: \"{9F3DD4AF-2186-40DF-8AAE-55B9B65BDDF1}\"
+            }
+          },
+          {
+            identifier: \"SubscriptionTarget\", objectReferenceValue: {
+              classIdentifier: \"ClassDefinition\", identifier: \"'${_OBJ_DOCUMENT_CLASS_ID}'\"
+            }
+          },
+          {
+            identifier: \"SubscribedEvents\", dependentObjectListValue: {
+              replace: [
+                {objectProperties: [
+                  {identifier: \"EventClass\", objectReferenceValue: {identifier: \"UpdateEvent\"}}
+                ]},
+                {objectProperties: [
+                  {identifier: \"EventClass\", objectReferenceValue: {identifier: \"CheckinEvent\"}}
+                ]}
+              ]
+            }
+          }
+        ]
+        actions: [{type: CREATE, subCreateAction: {classId: \"ClassSubscription\"}}]
+      ) {
+        className
+        properties(includes: [\"Id\",\"DisplayName\"]) {
+          alias
+          value
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    log_info "Vector index subscription created for class '${_CLASS_NAME}' in '${_OS_NAME}'"
+  else
+    log_error "Cannot create vector index subscription for class '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    echo ${_ERRORS} | jq .
+    return 1
+  fi
+
+  return 0
+
+}
+
+#------------------------------------------------------
+graphQlEnableSummarizationSubs() {
+  _OS_NAME=$1
+  _OS_ID=$2
+  _OBJ_DOCUMENT_CLASS_ID=$3
+  _CLASS_NAME=$4
+
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        properties: [
+          {DisplayName: \"Document Summary\"},
+          {IncludeSubclassesRequested: true},
+          {IsEnabled: true},
+          {IsSynchronous: true}
+        ]
+        objectProperties: [
+          {
+            identifier: \"EventAction\", objectReferenceValue: {
+              identifier: \"{C3A08824-B416-49D7-815A-00715B12E4C2}\"
+            }
+          },
+          {
+            identifier: \"SubscriptionTarget\", objectReferenceValue: {
+              classIdentifier: \"ClassDefinition\", identifier: \"'${_OBJ_DOCUMENT_CLASS_ID}'\"
+            }
+          },
+          {
+            identifier: \"SubscribedEvents\", dependentObjectListValue: {
+              replace: [
+                {objectProperties: [
+                  {identifier: \"EventClass\", objectReferenceValue: {identifier: \"UpdateEvent\"}}
+                ]},
+                {objectProperties: [
+                  {identifier: \"EventClass\", objectReferenceValue: {identifier: \"CheckinEvent\"}}
+                ]}
+              ]
+            }
+          }
+        ]
+        actions: [{type: CREATE, subCreateAction: {classId: \"ClassSubscription\"}}]
+      ) {
+        className
+        properties(includes: [\"Id\",\"DisplayName\"]) {
+          alias
+          value
+        }
+      }    
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    log_info "Summarization subscription created for class '${_CLASS_NAME}' in '${_OS_NAME}'"
+  else
+    log_error "Cannot create summarization subscription for class '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    echo ${_ERRORS} | jq .
+    return 1
+  fi
+
+  return 0
+
+}
+
+#------------------------------------------------------
+testGraphQL_QueryDocument() {
+
+
+# "symbolicName": "MYOS1",
+# "id": "{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
+# 
+# "symbolicName": "MYOS2",
+# "id": "{430AE5C7-F469-47A2-89EE-15290A056EE5}"
+
+  _OS_ID=$(graphQlGetObjectStoreIdByName "MYOS2")
+  echo "_OS_ID:$_OS_ID"
+  _OBJ_DOCUMENT_CLASS=$(graphQlQueryDocumentClass "${_OS_ID}" "Document")
+  _OBJ_ID=$(echo "$_OBJ_DOCUMENT_CLASS" | jq .data.classDescription.id | sed 's/"//g')
+  echo "Document class id=$_OBJ_ID"
+}
+
+testGraphQL_EnableGenAI() {
+  _OS_NAME="MYOS2"
+  _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
+  graphQlEnableGenAI "${_OS_NAME}" "${_OS_ID}"
+}
+
+
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 # DUPLICATE from cp4ba-create-secrets.sh
 #-----------------------------------------------------------------
@@ -605,12 +897,12 @@ metadata:
   namespace: "${CP4BA_INST_NAMESPACE}"
 data:
   AUTH_MODE: "dual"
-  OIDC_CONFIG_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/ccxai/mcpserver/.well-known/openid-configuration"
-  OIDC_AUTHORIZATION_SERVER: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/idprovider/v1/auth"
-  OIDC_JWKS_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}/auth/jwks"
+  OIDC_CONFIG_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/ccxai/mcpserver/.well-known/openid-configuration"
+  OIDC_AUTHORIZATION_SERVER: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/idprovider/v1/auth"
+  OIDC_JWKS_URL: "https://cpd-${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/auth/jwks"
   OIDC_ISSUER: "KNOXSSO,https://127.0.0.1:443/idauth/oidc/endpoint/OP"
   OIDC_REQUIRED_SCOPES: "openid,profile,email"
-  MCP_SERVER_BASE_URL: "https://core-mcp-${CP4BA_INST_NAMESPACE}.${_CLUSTER_DOMAIN}"
+  MCP_SERVER_BASE_URL: "https://core-mcp-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}"
   IDP_CERT_PATH: ""
 EOF
 }
@@ -664,8 +956,10 @@ metadata:
 type: Opaque
 stringData:
   client_id: "cpmanager-client"
-  client_secret: "${CP4BA_INST_PAKBA_ADMIN_PWD}"
+  client_secret: "passw0rd"
 EOF
+
+#   client_secret: "${CP4BA_INST_PAKBA_ADMIN_PWD}"
 
 }
 
@@ -741,6 +1035,7 @@ cacmsAIServicesMetadataRemovePackage() {
 _waitDeploymentReady() {
   _DEPLOYMENT_NAME=$1
 
+  log_info "Wait for '${_DEPLOYMENT_NAME}' deployment readiness"
   while true; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
@@ -749,9 +1044,22 @@ _waitDeploymentReady() {
     sleep 1
   done
 
-  while true; do
-    _READY_REPLICAS=$(oc get deployment -n cp4ba-baw-cacms-auth-sandbox icp4adeploy-navigator-deploy -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .readyReplicas)
-    _REPLICAS=$(oc get deployment -n cp4ba-baw-cacms-auth-sandbox icp4adeploy-navigator-deploy -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .replicas)
+  _IS_AVAILABLE=""
+  while true; 
+  do
+    _AVAILABLE_CONDITION=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status.conditions}" 2>/dev/null | jq '.[] | select(.type=="Available")' 2>/dev/null)
+    if [[ ! -z "${_AVAILABLE_CONDITION}" ]]; then
+      _IS_AVAILABLE=$(echo ${_AVAILABLE_CONDITION} | jq .status | sed 's/"//g')
+      if [[ "${_IS_AVAILABLE}" = "True" ]]; then
+        break
+      fi
+    fi
+  done
+
+  while true; 
+  do
+    _READY_REPLICAS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .readyReplicas)
+    _REPLICAS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .replicas)
     
     if [[ ! -z "${_READY_REPLICAS}" ]]; then
       if [[ "${_READY_REPLICAS}" = "${_REPLICAS}" ]]; then
@@ -803,6 +1111,7 @@ EOF
     IFS=","
     _OBJECT_STORES=()
     read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
+    unset IFS
     # loop for OS names
     for _OBJSTORE_NAME in ${_OBJECT_STORES[@]}; 
     do 
@@ -890,7 +1199,7 @@ cacmsAIServicesPluginConfigureNavigator() {
       "orderIndex": 1,
       "configuration": "{\"serverUrl\":\"https://cpd-'${CP4BA_INST_NAMESPACE}'.apps.'${_CLUSTER_DOMAIN}'/reasoningservice/\"}"
     }'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
 
   # There may be a bug, in case of error the response payload is not well-formed JSON
@@ -927,7 +1236,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
     log_info "Configuring desktop '${_DNAME}'"
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
-    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -X GET "${url}")
+    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
 
     _ERR_CODE=$(echo $RESPONSE | jq .code | sed 's/"//g' | sed 's/null//g')
     _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
@@ -953,7 +1262,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
         url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
 
-        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
 
         _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
         _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
@@ -994,7 +1303,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
         url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
 
-        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
 
         _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
         _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
@@ -1029,8 +1338,6 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   # copy plugin into Navigator pod
   cacmsAIServicesPluginCopyToNAVPod
 
-  getAdminZenToken
-
   # configure plugin into Navigator pod
   cacmsAIServicesPluginConfigureNavigator
 
@@ -1045,11 +1352,223 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
 
 
 #-----------------------------------------------------------------
+cacmsActivateContentAssistantGenAI() {
+
+  # loop objectstores
+  IFS=","
+  _OBJECT_STORES=()
+  read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
+  unset IFS
+  # loop for OS names
+  for _OS_NAME in ${_OBJECT_STORES[@]}; 
+  do 
+    log_info "Activating GenAI plugin for objectstore '${_OS_NAME}'"
+
+    _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
+    if [[ ! -z "${_OS_ID}" ]]; then
+
+      # activate genai
+      graphQlEnableGenAI "${_OS_NAME}" "${_OS_ID}"
+      if [[ $? -eq 0 ]]; then
+        _OBJ_DOCUMENT_CLASS=$(graphQlQueryDocumentClass "${_OS_ID}" "Document")
+        _OBJ_DOCUMENT_CLASS_ID=$(echo "$_OBJ_DOCUMENT_CLASS" | jq .data.classDescription.id | sed 's/"//g' | sed 's/null//g')
+
+        if [[ ! -z "${_OBJ_DOCUMENT_CLASS_ID}" ]]; then
+
+          # create vector indexing subscription
+          graphQlEnableVectorIndexingSubs "${_OS_NAME}" "${_OS_ID}" "${_OBJ_DOCUMENT_CLASS_ID}" "Document"
+
+          # create summarization subscription
+          graphQlEnableSummarizationSubs "${_OS_NAME}" "${_OS_ID}" "${_OBJ_DOCUMENT_CLASS_ID}" "Document"
+        else
+          log_error "Cannot find Document class id, vector indexing and summarization subscription skipped"
+        fi
+      fi
+    else
+      log_error "Cannot obtain 'id', GenAI configuration not completed for objectstore '${_OS_NAME}'"
+    fi
+  done
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsFindExistingEnhPermTextExtraction() {
+  _OS_ID=$1
+  _INDIP_OBJECTS=""
+  _DATA='{
+    "query": "{
+      repositoryObjects(repositoryIdentifier: \"'${_OS_ID}'\", from: \"TxeEnhancedExtractionSettings\") {
+        independentObjects {
+          objectReference {
+            identifier
+          }
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    _INDIP_OBJECTS=$(echo $RESPONSE | jq .data.repositoryObjects.independentObjects )
+  fi
+
+  echo $_INDIP_OBJECTS
+}
+
+#-----------------------------------------------------------------
+cacmsEnableEnhPermanentTextExtraction() {
+  _OS_ID=$1
+  _OS_NAME=$2
+  _CLASS_NAME=$3
+
+  log_info "Enabling enable enhanced extraction settings on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+
+log_warning ">>>TEST CODE in cacmsEnableEnhPermanentTextExtraction"
+return 0
+
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        properties: [
+          {DisplayName:\"Enhanced Extraction Settings\"}
+        ]
+        objectProperties: [
+          {
+            identifier:\"TxeExtractionClass\"
+            objectReferenceValue:{
+              identifier: \"'${_CLASS_NAME}'\"
+            }
+          }
+        ]
+        actions: [
+          {
+            type:CREATE
+            subCreateAction: {
+              classId: \"TxeEnhancedExtractionSettings\"
+            }
+          }
+        ]
+      )
+      {
+        className
+        objectReference {
+          identifier
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    return 0
+  else
+    log_error "Cannot enable enhanced extraction settings on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    return 1
+  fi
+}
+
+#-----------------------------------------------------------------
+cacmsEnableEnhPermTextExtraction() {
+  _OS_ID=$1
+  _OS_NAME=$2
+
+# https://www.baeldung.com/linux/convert-string-hexadecimal
+
+  # convert before
+  _API_KEY_HEX="${CP4BA_INST_CCXAI_API_KEY}"
+
+  _COS_APIKEY="${_API_KEY_HEX}" 
+  _COS_CONN_GUID="${CP4BA_INST_CACMS_COS_BUCKET_CONN_ID}"  
+  _COS_URL="${CP4BA_INST_CCXAI_COS_BUCKET_URL}"
+  _GENAI_URL="${CP4BA_INST_GENAI_WX_URL_PROVIDER}"
+  _GENAI_APIKEY="${_API_KEY_HEX}"
+  _GENAI_SPACE_ID="${CP4BA_INST_CCXAI_SPACE_ID}"
+
+  _DATA='{
+    "query": "mutation {
+      changeObject(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        classIdentifier: \"TxeWatsonxExtractionAction\"
+        identifier: \"{2ABF31AC-E82A-4BF6-92DE-01C1D31C4476}\"
+        properties: [
+          {IsEnabled: true},
+          {TxeICOSApiKey: \"'${_COS_APIKEY}'\"},
+          {TxeICOSConnectionGuid: \"'${_COS_CONN_GUID}'\"},
+          {TxeICOSUrl: \"'${_COS_URL}'\"},
+          {TxeWatsonDesiredMetadataTypes: [\"kvps\",\"tables\",\"markdown\"]},
+          {TxeWatsonOcrMode: \"enabled\"},
+          {TxeWatsonServiceUrl: \"'${_GENAI_URL}'\"},
+          {TxeWatsonxApiKey: \"'${_GENAI_APIKEY}'\"},
+          {TxeWatsonxSpaceGuid: \"'${_GENAI_SPACE_ID}'\"}
+        ]
+        actions: [
+          {
+            type:UPDATE
+          }
+        ]
+      )
+      {
+        className
+        objectReference {
+          identifier
+        }
+      }
+    }"
+  }'
+
+  echo $_DATA | jq .
+
+log_warning ">>>TEST CODE in cacmsEnableEnhPermTextExtraction"
+return 0
+
+}
+
+#-----------------------------------------------------------------
+cacmsConfigureEnhPermTextExtraction() {
+  log_warning ">>>>> cacmsConfigureEnhPermTextExtraction TO BE IMPLEMENTED"
+
+    IFS=","
+    _OBJECT_STORES=()
+    read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
+    unset IFS
+    # loop for OS names
+    for _OS_NAME in ${_OBJECT_STORES[@]}; 
+    do 
+      _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
+      if [[ ! -z "${_OS_ID}" ]]; then
+
+        cacmsEnableEnhPermTextExtraction "${_OS_ID}" "${_OS_NAME}"
+        # if error ?
+
+        _INDIP_OBJECTS=$(cacmsFindExistingEnhPermTextExtraction "${_OS_ID}")        
+        if [[ ! -z "${_INDIP_OBJECTS}" ]]; then
+          _LEN=$(echo "$_INDIP_OBJECTS" | jq '. | length')
+          if [[ $_LEN -eq 0 ]]; then
+            cacmsEnableEnhPermanentTextExtraction "${_OS_ID}" "${_OS_NAME}" "Document"
+          fi
+        else
+          log_error "Cannot get existing permanent text extraction items for objectstore '${_OS_NAME}'"
+        fi
+      else
+        log_error "Cannot obtain 'id', GenAI configuration not completed for objectstore '${_OS_NAME}'"
+      fi
+    done
+  return 0
+}
+
+#-----------------------------------------------------------------
 # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
 cacmsAIServiceSetup() {
   log_info "Configuring AI Services"
-
-  getClusterDomain
 
   cacmsCreateProvidersConfigSecrets
 
@@ -1059,7 +1578,11 @@ cacmsAIServiceSetup() {
 
   waitAIServicesDeploymentReadiness
 
-  cacmsAIServicesSetupMetadataPluginDesktops  
+  cacmsAIServicesSetupMetadataPluginDesktops
+
+  cacmsActivateContentAssistantGenAI
+
+  cacmsConfigureEnhPermTextExtraction
 }
 
 #-----------------------------------------------------------------
@@ -1140,77 +1663,6 @@ checkPrerequisites() {
   fi
 }
 
-#------------------------------------------------------
-testGraphQL_QueryDocument() {
-
-  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
-
-# "symbolicName": "MYOS1",
-# "id": "{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
-# 
-# "symbolicName": "MYOS2",
-# "id": "{430AE5C7-F469-47A2-89EE-15290A056EE5}"
-
-  _OS_ID="{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
-  _DATA='{
-    "query": "{
-      classDescription (repositoryIdentifier: \"'${_OS_ID}'\" identifier: \"Document\") {
-        displayName,
-        descriptiveText,
-        name,
-        id,
-        immediateSubclassDescriptions {
-          id,
-          displayName
-        }
-      }
-    }"
-  }'
-
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
-              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-  echo $RESPONSE | jq .
-
-  return 0
-}
-
-testGraphQL_EnableGenAI() {
-  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
-
-  _OS_ID="{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
-  _DATA='{
-    "query": "mutation {
-      changeObject(
-        repositoryIdentifier: \"'${_OS_ID}'\"
-        classIdentifier: \"GenaiConfiguration\"
-        identifier: \"{E062708C-0000-C817-9209-7AA8350812CF}\"
-        properties: [
-          {GenaiAccessCode: \"ClientManaged\"},
-          {GenaiServiceUrl: \"https://content-assistant-svc.'${CP4BA_INST_NAMESPACE}'.svc.cluster.local:9443\"},
-          {GenaiLLMDefaultModel: \"openai/gpt-oss-120b\"},
-          {GenaiEmbeddingModelName: \"intfloat/multilingual-e5-large\"},
-          {GenaiPreferredIndexingExtractFormat: \"markdown\"},
-          {GenaiPreferredInferenceExtractFormat: \"markdown\"},
-          {GenaiPreferredSummaryExtractFormat: \"markdown\"}
-        ]
-        actions: [{type: UPDATE}]
-      ) {
-        properties(includes: [\"GenaiAccessCode\",\"GenaiServiceUrl\", \"GenaiLLMDefaultModel\", \"GenaiEmbeddingModelName\"]) {
-          alias
-          value
-        }
-      }
-    }"
-  }'
-echo $_DATA | jq .  
-  RESPONSE=$(curl -vk -H "Authorization: Bearer ${ZEN_TK}" -H 'accept: application/json' \
-              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-  echo $RESPONSE | jq .
-
-  return 0
-
-}
-
 log_msg "=============================================================="
 log_info "Content Assistant configuration in namespace '${CP4BA_INST_NAMESPACE}'"
 setTemporaryFolder
@@ -1220,11 +1672,11 @@ getClusterDomain
 if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
 
+    getAdminZenToken
+
     #------------------------------------------------
     # TEST
     #log_warning ">>> TEST CODE"    
-    #getAdminZenToken
-    #getClusterDomain
     
     #cacmsAIServicesPluginConfigureNavigator
     
@@ -1237,8 +1689,11 @@ if [[ "${_CMD}" = "install" ]]; then
     
     #testGraphQL_QueryDocument
     #testGraphQL_EnableGenAI
+    #cacmsActivateContentAssistantGenAI
 
-    exit 0
+    #cacmsConfigureEnhPermTextExtraction
+
+    #exit 0
     #------------------------------------------------
 
     checkPrerequisites
