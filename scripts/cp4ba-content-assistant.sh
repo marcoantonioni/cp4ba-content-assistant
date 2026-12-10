@@ -1776,7 +1776,7 @@ if [[ "${_CMD}" = "install" ]]; then
 
     removeDynamicPackage
 
-    # restartCPEDeployment
+    # ??? restartCPEDeployment
   else
     log_warning "Cannot install Content Assistant, variable CP4BA_INST_CACMS_INSTALL not defined or false."
   fi
