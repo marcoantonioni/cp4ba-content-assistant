@@ -129,7 +129,7 @@ graphQlGetObjectStoreIdByName() {
   _ID=""
   _DATA='{
     "query": "{
-      objectStore(identifier: \"'${_NAME}'\") {
+      objectStore(identifier: \"'${_CLR_YELLOW}${_NAME}${_CLR_GREEN}'\") {
         id
       }
     }"
@@ -215,10 +215,10 @@ graphQlEnableGenAI() {
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
     log_info "Activated GenaiConfiguration for objectstore '${_OS_NAME}'/'${_OS_ID}'"
-    log_info "  AccessCode: ClientManaged"
-    log_info "  Service: content-assistant-svc"
-    log_info "  Default model: '${CP4BA_INST_CCXAI_MODEL_NAME}'"
-    log_info "  Embedding model: '${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}'"    
+    log_info "AccessCode: ClientManaged"
+    log_info "Service: content-assistant-svc"
+    log_info "Default model: '${CP4BA_INST_CCXAI_MODEL_NAME}'"
+    log_info "Embedding model: '${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}'"    
   else
     log_error "Cannot activate/modify GenaiConfiguration"
     echo ${_ERRORS} | jq .
@@ -608,6 +608,8 @@ spec:
       - ${CP4BA_INST_OPENSEARCH_CUSTOM_CERT_SECRET_NAME}
       - ${CP4BA_INST_CCXAI_SECRET_NAME_GLOBAL_CA}
       - ${CP4BA_INST_CCXAI_SECRET_NAME_DEFAULT_CA}
+      - ${CP4BA_INST_CCXAI_COS_BUCKET_URL_CERT_SECRET_NAME}
+      - ${CP4BA_INST_CCXAI_IAM_URL_CERT_SECRET_NAME}
   vector_database:
     vector_database_auth_type: BASICAUTH
     vector_database_certificate: "${CP4BA_INST_OPENSEARCH_CUSTOM_CERT_SECRET_NAME}"
@@ -879,6 +881,7 @@ EOF
 
 #-----------------------------------------------------------------
 waitAIServicesDeploymentReadiness() {
+  log_warning "Not YET IMPLEMENTED"
   return 0
 }
 
@@ -1054,6 +1057,7 @@ _waitDeploymentReady() {
         break
       fi
     fi
+    sleep 1
   done
 
   while true; 
@@ -1071,6 +1075,74 @@ _waitDeploymentReady() {
   return 1
 }
 
+_waitJobCompleted() {
+
+  _JOB_NAME=$1
+
+  log_info "Wait for '${_JOB_NAME}' job completion"
+  while true; do
+    resourceExist "${CP4BA_INST_NAMESPACE}" "job" "${_JOB_NAME}"
+    if [[ $? -eq 1 ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  _SUCCEEDED_CONDITION=""
+  while true; 
+  do
+    _SUCCEEDED_CONDITION=$(oc get job -n ${CP4BA_INST_NAMESPACE} ${_JOB_NAME} -o jsonpath="{.status.succeeded}" 2>/dev/null)
+    if [[ "${_SUCCEEDED_CONDITION}" = "1" ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+waitDeploymentsAndJobs() {
+  log_info "Wait for required Deployments to be ready"
+
+  _NAME="${CP4BA_INST_CR_NAME}-cpe-deploy"
+  _waitDeploymentReady "${_NAME}"
+  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  
+  _NAME="${CP4BA_INST_CR_NAME}-navigator-deploy"
+  _waitDeploymentReady "${_NAME}"
+  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  
+  _NAME="${CP4BA_INST_CR_NAME}-graphql-deploy"
+  _waitDeploymentReady "${_NAME}"
+  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  
+  _NAME="${CP4BA_INST_CR_NAME}-cmis-deploy"
+  _waitDeploymentReady "${_NAME}"
+  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+
+  # _NAME="${CP4BA_INST_CR_NAME}-ccxmo-deploy"
+  # _waitDeploymentReady "${_NAME}"
+  # log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  
+  log_info "Wait for required Jobs to be completed"
+
+  while true;
+  do
+    _NAME=$(oc get job -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep case-init-job | awk '{print $1}')
+    if [[ ! -z "${_NAME}" ]]; then
+      break
+    else 
+      sleep 5
+    fi
+  done
+  _waitJobCompleted "${_NAME}"
+  log_info "Job '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' completed"
+
+  log_info "All required Deployments/Jobs ready/completed"
+}
+
+
 #-----------------------------------------------------------------
 cacmsAIServicesMetadataCopyToCPEPod() {
   log_info "Copy metadata to CPE pod"
@@ -1078,8 +1150,6 @@ cacmsAIServicesMetadataCopyToCPEPod() {
   _SRC_FOLDER="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
   _SERVICE_NAME="http://127.0.0.1:9080/wsi/FNCEWS40MTOM"
   _DOMAIN_NAME="P8DOMAIN"
-
-  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-cpe-deploy"
 
   # search cpe-deploy pod
   _CPE_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-cpe-deploy-" | head -n 1 | awk '{print $1}')
@@ -1168,8 +1238,6 @@ cacmsAIServicesPluginCopyToNAVPod() {
     log_error "Cannot find jar file '${_JAR_FILE}'"
     exit 1
   fi
-
-  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
 
   # search navigator pod
   _NAV_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-navigator-deploy-" | head -n 1 | awk '{print $1}')
@@ -1425,10 +1493,7 @@ cacmsEnableEnhPermanentTextExtraction() {
   _OS_NAME=$2
   _CLASS_NAME=$3
 
-  log_info "Enabling enable enhanced extraction settings on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
-
-log_warning ">>>TEST CODE in cacmsEnableEnhPermanentTextExtraction"
-return 0
+  log_info "Enabling enhanced extraction settings on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
 
   _DATA='{
     "query": "mutation {
@@ -1481,13 +1546,11 @@ cacmsEnableEnhPermTextExtraction() {
   _OS_ID=$1
   _OS_NAME=$2
 
-# https://www.baeldung.com/linux/convert-string-hexadecimal
-
-  # convert before
-  _API_KEY_HEX="${CP4BA_INST_CCXAI_API_KEY}"
+  # convert to hex string
+  _API_KEY_HEX=$(echo -n ${CP4BA_INST_CCXAI_API_KEY} | od -An -t x1 | tr -d ' \n')
 
   _COS_APIKEY="${_API_KEY_HEX}" 
-  _COS_CONN_GUID="${CP4BA_INST_CACMS_COS_BUCKET_CONN_ID}"  
+  _COS_CONN_GUID="${CP4BA_INST_CCXAI_COS_BUCKET_CONN_ID}"  
   _COS_URL="${CP4BA_INST_CCXAI_COS_BUCKET_URL}"
   _GENAI_URL="${CP4BA_INST_GENAI_WX_URL_PROVIDER}"
   _GENAI_APIKEY="${_API_KEY_HEX}"
@@ -1525,51 +1588,66 @@ cacmsEnableEnhPermTextExtraction() {
     }"
   }'
 
-  echo $_DATA | jq .
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
 
-log_warning ">>>TEST CODE in cacmsEnableEnhPermTextExtraction"
-return 0
-
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    return 0
+  else
+    log_error "Cannot enable enh. perm. text extr. in objectstore '${_OS_NAME}'"
+    return 1
+  fi
 }
 
 #-----------------------------------------------------------------
 cacmsConfigureEnhPermTextExtraction() {
-  log_warning ">>>>> cacmsConfigureEnhPermTextExtraction TO BE IMPLEMENTED"
+  _ERR=0
 
-    IFS=","
-    _OBJECT_STORES=()
-    read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
-    unset IFS
-    # loop for OS names
-    for _OS_NAME in ${_OBJECT_STORES[@]}; 
-    do 
-      _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
-      if [[ ! -z "${_OS_ID}" ]]; then
+  IFS=","
+  _OBJECT_STORES=()
+  read -a _OBJECT_STORES <<< "${CP4BA_INST_CCXAI_OBJECTSTORES}"
+  unset IFS
+  # loop for OS names
+  for _OS_NAME in ${_OBJECT_STORES[@]}; 
+  do 
+    _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
+    if [[ ! -z "${_OS_ID}" ]]; then
 
-        cacmsEnableEnhPermTextExtraction "${_OS_ID}" "${_OS_NAME}"
-        # if error ?
+      cacmsEnableEnhPermTextExtraction "${_OS_ID}" "${_OS_NAME}"
+      if [[ $? -eq 0 ]]; then
 
         _INDIP_OBJECTS=$(cacmsFindExistingEnhPermTextExtraction "${_OS_ID}")        
         if [[ ! -z "${_INDIP_OBJECTS}" ]]; then
           _LEN=$(echo "$_INDIP_OBJECTS" | jq '. | length')
           if [[ $_LEN -eq 0 ]]; then
             cacmsEnableEnhPermanentTextExtraction "${_OS_ID}" "${_OS_NAME}" "Document"
+            if [[ $? -eq 1 ]]; then
+              _ERR=1
+            fi
           fi
         else
           log_error "Cannot get existing permanent text extraction items for objectstore '${_OS_NAME}'"
         fi
       else
-        log_error "Cannot obtain 'id', GenAI configuration not completed for objectstore '${_OS_NAME}'"
+        _ERR=1
       fi
-    done
-  return 0
+    else
+      log_error "Cannot obtain 'id', GenAI configuration not completed for objectstore '${_OS_NAME}'"
+    fi
+  done
+  if [[ $_ERR -eq 1 ]]; then
+    log_error "Enhanced permanent text extraction terminated with errors, check configuration and retry."
+  fi
+  return $_ERR
 }
 
 #-----------------------------------------------------------------
 # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
 cacmsAIServiceSetup() {
   log_info "Configuring AI Services"
-
+  
   cacmsCreateProvidersConfigSecrets
 
   cacmsCreateMcpConfigMap
@@ -1677,22 +1755,9 @@ if [[ "${_CMD}" = "install" ]]; then
     #------------------------------------------------
     # TEST
     #log_warning ">>> TEST CODE"    
-    
-    #cacmsAIServicesPluginConfigureNavigator
-    
-    #downloadOrVerifyPackage
-    #installCACMSOperator
-
-    #cacmsAIServicesSetupMetadataPluginDesktops
-    
-    #cacmsAIServicesPluginConfigureNavigatorDesktops
-    
-    #testGraphQL_QueryDocument
-    #testGraphQL_EnableGenAI
-    #cacmsActivateContentAssistantGenAI
 
     #cacmsConfigureEnhPermTextExtraction
-
+    #waitDeploymentsAndJobs
     #exit 0
     #------------------------------------------------
 
@@ -1703,7 +1768,8 @@ if [[ "${_CMD}" = "install" ]]; then
     
     cacmsSetup
     log_info "${_CLR_GREEN}Content Assistant cluster is ready.${_CLR_NC}"
-    # log_warning ">>>>>>>>> SKIPPED FOR TEST ${_CLR_GREEN}Content Assistant cluster is ready.${_CLR_NC}"
+
+    waitDeploymentsAndJobs
 
     cacmsAIServiceSetup
     log_info "${_CLR_GREEN}Content Assistant AI Service is ready.${_CLR_NC}"
