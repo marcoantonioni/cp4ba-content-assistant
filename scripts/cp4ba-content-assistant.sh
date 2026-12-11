@@ -125,11 +125,11 @@ resourceExist () {
 
 #------------------------------------------------------
 graphQlGetObjectStoreIdByName() {
-  _NAME=$1
-  _ID=""
+  _OS_NAME=$1
+  _OS_ID=""
   _DATA='{
     "query": "{
-      objectStore(identifier: \"'${_CLR_YELLOW}${_NAME}${_CLR_GREEN}'\") {
+      objectStore(identifier: \"'${_OS_NAME}'\") {
         id
       }
     }"
@@ -141,10 +141,10 @@ graphQlGetObjectStoreIdByName() {
                 -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    _ID=$(echo $RESPONSE | jq .data.objectStore.id | sed 's/"//g')
+    _OS_ID=$(echo $RESPONSE | jq .data.objectStore.id | sed 's/"//g')
   fi
 
-  echo $_ID
+  echo $_OS_ID
 }
 
 #------------------------------------------------------
@@ -588,7 +588,7 @@ metadata:
     app.kubernetes.io/instance: ibm-cas
     app.kubernetes.io/managed-by: ibm-cas
     app.kubernetes.io/name: ibm-cas
-    release: ${CP4BA_INST_CACMS_CAS_APPVER}
+    release: ${CP4BA_INST_CACMS_CAS_RELEASE}
 spec:
   appVersion: ${CP4BA_INST_CACMS_CAS_APPVER}
   license:
@@ -798,6 +798,7 @@ cacmsRemoveResources() {
 
 #-----------------------------------------------------------------
 cacmsDeployAIServices() {
+  # https://github.com/ibm-ecm/ibm-content-assistant-client-managed-software
   log_info "Deploy CCXAIServices"
 
   _ERR=0
@@ -830,19 +831,22 @@ cacmsDeployAIServices() {
 
   oc delete ccxaiservices.ccxaiservices.operator.ibm.com -n ${CP4BA_INST_NAMESPACE} ai-services 2>/dev/null 1>/dev/null
 
+# 26.0.1
 cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
 apiVersion: ccxaiservices.operator.ibm.com/v1
 kind: CCXAIServices
 metadata:
   name: ai-services
   labels:
-    app.kubernetes.io/instance: ibm-ai-services-operator
-    app.kubernetes.io/managed-by: ibm-ai-services-operator
-    app.kubernetes.io/name: ibm-ai-services-operator
-    release: ${CP4BA_INST_CCXAI_APPVER}
-    cxaiservices.operator.ibm.com/backup-type: mandatory
-  namespace: "${CP4BA_INST_NAMESPACE}"
+    app.kubernetes.io/instance: ibm-ccx-ai-services
+    app.kubernetes.io/managed-by: ibm-ccx-ai-services
+    app.kubernetes.io/name: ibm-ccx-ai-services
+    release: 26.1.0
 spec:
+  ## The version of the AI Services operator that is being used.
+  appVersion: 26.0.1
+
+  ## MUST exist, used to accept ibm license; valid value only can be "true"
   license:
     accept: true
 
@@ -851,13 +855,15 @@ spec:
       - is_env: true
         name: core-mcp-override-custom-configmap
 
-  appVersion: ${CP4BA_INST_CCXAI_APPVER}
   shared_configuration:
+    # CP4A | FNCM
     sc_deployment_context: "CP4A"
+    ## Essentials | Premium
+    sc_ccx_license_model: "Essentials"
     image_pull_secrets:
       - ibm-entitlement-key
     sc_image_repository: cp.icr.io
-    root_ca_secret: icp4a-root-ca
+    root_ca_secret: icp4a-root-ca #ai-services-root-ca
     sc_deployment_profile_size: "${CP4BA_INST_CCXAI_PROFILE_SIZE}"
     sc_redis_enable: false
     sc_vault_configuration:
@@ -877,11 +883,58 @@ spec:
     show_sensitive_logs: true
 EOF
 
+# cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+# apiVersion: ccxaiservices.operator.ibm.com/v1
+# kind: CCXAIServices
+# metadata:
+#   name: ai-services
+#   labels:
+#     app.kubernetes.io/instance: ibm-ai-services-operator
+#     app.kubernetes.io/managed-by: ibm-ai-services-operator
+#     app.kubernetes.io/name: ibm-ai-services-operator
+#     release: ${CP4BA_INST_CCXAI_APPVER}
+#     cxaiservices.operator.ibm.com/backup-type: mandatory
+#   namespace: "${CP4BA_INST_NAMESPACE}"
+# spec:
+#   license:
+#     accept: true
+# 
+#   core_mcp_server_configuration:
+#     custom_configmap:
+#       - is_env: true
+#         name: core-mcp-override-custom-configmap
+# 
+#   appVersion: ${CP4BA_INST_CCXAI_APPVER}
+#   shared_configuration:
+#     sc_deployment_context: "CP4A"
+#     image_pull_secrets:
+#       - ibm-entitlement-key
+#     sc_image_repository: cp.icr.io
+#     root_ca_secret: icp4a-root-ca
+#     sc_deployment_profile_size: "${CP4BA_INST_CCXAI_PROFILE_SIZE}"
+#     sc_redis_enable: false
+#     sc_vault_configuration:
+#       enable_external_secret_store: false
+#     sc_hugepages:
+#       enabled: false
+#       type: ""
+#       value: ""
+#     sc_enable_instana_metric_collection: false
+#     sc_generate_sample_network_policies: false
+#     trusted_certificate_list: ['${CP4BA_INST_SECRET_NAME_GLOBAL_CA}', '${CP4BA_INST_SECRET_NAME_DEFAULT_CA}']
+#     storage_configuration:
+#       sc_slow_file_storage_classname: "${CP4BA_INST_SC_FILE}"
+#       sc_block_storage_classname: "${CP4BA_INST_SC_BLOCK}"
+#     sc_is_multiple_az: true
+#     sc_enable_pdb: false
+#     show_sensitive_logs: true
+# EOF
+
 }
 
 #-----------------------------------------------------------------
 waitAIServicesDeploymentReadiness() {
-  log_warning "Not YET IMPLEMENTED"
+  log_warning ">>> waitAIServicesDeploymentReadiness Not YET IMPLEMENTED"
   return 0
 }
 
@@ -899,14 +952,7 @@ metadata:
   name: core-mcp-override-custom-configmap
   namespace: "${CP4BA_INST_NAMESPACE}"
 data:
-  AUTH_MODE: "dual"
-  OIDC_CONFIG_URL: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/ccxai/mcpserver/.well-known/openid-configuration"
-  OIDC_AUTHORIZATION_SERVER: "https://${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/idprovider/v1/auth"
-  OIDC_JWKS_URL: "https://cpd-${CP4BA_INST_CCXAI_CONSOLE_ROUTE_NAME}-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/auth/jwks"
-  OIDC_ISSUER: "KNOXSSO,https://127.0.0.1:443/idauth/oidc/endpoint/OP"
-  OIDC_REQUIRED_SCOPES: "openid,profile,email"
   MCP_SERVER_BASE_URL: "https://core-mcp-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}"
-  IDP_CERT_PATH: ""
 EOF
 }
 
@@ -941,7 +987,7 @@ stringData:
           "model": "${CP4BA_INST_CCXAI_MODEL_NAME}",
           "max_completion_tokens": ${CP4BA_INST_CCXAI_LLM_MAX_COMPLETION_TOKENS},
           "temperature": ${CP4BA_INST_CCXAI_LLM_TEMPERATURE},
-          "url": "${CP4BA_INST_CCXAI_PROVIDER_URL}",
+          "url": "${CP4BA_INST_GENAI_WX_URL_PROVIDER}",
           "deployment_mode": "${CP4BA_INST_CCXAI_DEPLOYMENT_MODE}",
           "project_id": "${CP4BA_INST_CCXAI_PRJ_ID}"
         }
@@ -1196,6 +1242,7 @@ EOF
         | sed 's/psi.Password=/psi.Password='${CP4BA_INST_PAKBA_ADMIN_PWD}'/g' \
         | sed 's/psi.ObjectStoreName=/psi.ObjectStoreName='${_OBJSTORE_NAME}'/g' \
         | sed 's/psi.DomainName=/psi.DomainName='${_DOMAIN_NAME}'/g' \
+        | sed 's#rs.CP.javascriptFile=./data/RsChangePreprocessor.js#rs.CP.javascriptFile=/tmp/ccx-ai-services-metadata/data/RsChangePreprocessor.js#g' \
         | sed 's/pop.ExistingStoragePolicyName=/pop.ExistingStoragePolicyName=Default ASA Storage Policy/g' \
         > "${_TMP_LOCAL_ECM_PROPS}"
 
@@ -1213,6 +1260,7 @@ EOF
     # delete metadata from pod
     if [[ "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_REMOVE_FROM_POD_AFTER_CONFIG}" = "true" ]]; then
       log_info "Remove package and logs from pod '${_CPE_POD_NAME}'"
+
       oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} rm -fr /tmp/ccx-ai-services-metadata 2>/dev/null 1>/dev/null
     fi
     # remove backup from local f.s.
@@ -1225,6 +1273,45 @@ EOF
     log_error "Cannot find any CPE pod."
     exit 1
   fi
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+# https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=rosuccas-registering-object-store-by-using-reasoning-service-rest-endpoints
+
+# NEW in 26.0.1
+cacmsRegisterOSReasoningService() {
+  log_warning ">>> cacmsRegisterOSReasoningService WORKINPROGRESS"
+
+# ??? /idprovider/v1/auth/token
+
+# ADMIN_TOKEN=$(curl -s -X POST \
+#   "https://<YOUR_IDP_BASE_URL>/auth/realms/<YOUR_REALM>/protocol/openid-connect/token" \
+#   -H "Content-Type: application/x-www-form-urlencoded" \
+#   -d "grant_type=client_credentials" \
+#   -d "client_id=<YOUR_CLIENT_ID>" \
+#   -d "client_secret=<YOUR_CLIENT_SECRET>" \
+#   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+# echo "ADMIN_TOKEN: $ADMIN_TOKEN"
+
+# get reasoning URL
+
+# curl -s -X POST \
+#   "https://<reasoning-url>/metadata/<object_store>/create" \
+#   -H "Authorization: Bearer $ADMIN_TOKEN" \
+#   -H "Content-Type: application/json"
+
+# output example
+# {
+#   "status": "ok",
+#   "tenant_id": "<tenant_id>",
+#   "object_store": "<object_store>",
+#   "validation": {
+#     "classes": { "RsMessage": true, "RsUserThread": true, "MsResource": true },
+#     "property_templates": { "RsMessageType": true }
+#   }
+# }
 
   return 0
 }
@@ -1403,6 +1490,9 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   # configure metadata into CPE pod
   cacmsAIServicesMetadataCopyToCPEPod
 
+  # register object store using reasoning service
+  cacmsRegisterOSReasoningService
+
   # copy plugin into Navigator pod
   cacmsAIServicesPluginCopyToNAVPod
 
@@ -1552,7 +1642,7 @@ cacmsEnableEnhPermTextExtraction() {
   _COS_APIKEY="${_API_KEY_HEX}" 
   _COS_CONN_GUID="${CP4BA_INST_CCXAI_COS_BUCKET_CONN_ID}"  
   _COS_URL="${CP4BA_INST_CCXAI_COS_BUCKET_URL}"
-  _GENAI_URL="${CP4BA_INST_GENAI_WX_URL_PROVIDER}"
+  _GENAI_URL="${CP4BA_INST_CCXAI_PROVIDER_URL}"
   _GENAI_APIKEY="${_API_KEY_HEX}"
   _GENAI_SPACE_ID="${CP4BA_INST_CCXAI_SPACE_ID}"
 
@@ -1758,7 +1848,16 @@ if [[ "${_CMD}" = "install" ]]; then
 
     #cacmsConfigureEnhPermTextExtraction
     #waitDeploymentsAndJobs
-    #exit 0
+
+    #cacmsActivateContentAssistantGenAI
+    #cacmsConfigureEnhPermTextExtraction
+
+    # exit 0
+
+    # ???? verificare URL WX.AI in
+    # cacmsCreateProvidersConfigSecrets
+    # cacmsEnableEnhPermTextExtraction
+
     #------------------------------------------------
 
     checkPrerequisites
