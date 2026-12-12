@@ -1,5 +1,7 @@
 # cp4ba-content-assistant
 
+2026-12-12 Work in progress ...
+
 ## Install examples
 
 Install content assistant cluster on custom opensearch cluster
