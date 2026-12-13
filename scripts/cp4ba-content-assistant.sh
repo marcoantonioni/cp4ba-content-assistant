@@ -1320,6 +1320,58 @@ cacmsAIServicesPluginConfigureNavigator() {
 }
 
 #-----------------------------------------------------------------
+updateDesktopLayoutForGenaiAgentRepositorySearch() {
+  _DNAME=$1
+  log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
+
+  _ERR_CODE=$(echo $RESPONSE | jq .code | sed 's/"//g' | sed 's/null//g')
+  _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+  if [[ -z "${_ERR_CODE}" && -z "${_ERR_STATUS}" ]]; then
+
+    _GENAI_REPOSEARCH=$(echo $RESPONSE | jq '.desktop.layoutConfig.features[] | select(.id=="genaiAgentRepositorySearch")')
+    if [[ -z "${_GENAI_REPOSEARCH}" ]]; then
+
+      _DESK_DEF_REPO_ID=$(echo $RESPONSE | jq .desktop.defaultRepositoryId | sed 's/"//g')
+
+  # ??? verify original repositoryIds
+      _LAYOUT_FEATURES_UPDATED=$(echo $RESPONSE | jq '.desktop.layoutConfig.features += [ {
+              "id": "genaiAgentRepositorySearch",
+              "repositoryIds": ["'${_DESK_DEF_REPO_ID}'"],
+              "defaultRepositoryId": "'${_DESK_DEF_REPO_ID}'" }]')
+
+      _LAYOUT_FEATURES_NORMALIZED=$(echo $_LAYOUT_FEATURES_UPDATED | sed 's/EXPANDED_ON_SELECT/expandedOnSelect/g' \
+                                      | sed 's/DETAILS/details/g' \
+                                      | sed 's/MAGAZINE/magazine/g' \
+                                      | sed 's/FILMSTRIP/filmstrip/g')
+
+      _UPDATED_LAYOUT_CONFIG_SECTION=$(echo $_LAYOUT_FEATURES_NORMALIZED | jq '.desktop.layoutConfig')
+      _DATA='{
+            "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
+          }'
+
+      url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+
+      RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+
+      _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+      _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+      if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+        log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+      fi
+    fi
+  else
+    log_warning "Desktop '${_DNAME}' not found."
+  fi
+
+  return 0
+}
+
+#-----------------------------------------------------------------
 cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
   log_info "Configure desktops for Navigator"
@@ -1350,7 +1402,11 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
         log_info "Enable GenAIAgentPlugin for desktop '${_DNAME}'"
 
         # add "GenAIAgentPlugin"
-        _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
+        # NO for baw _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
+
+        if [[ "${_DNAME}" = "baw" ]]; then
+          _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq 'del(.enabledPluginIds[] | select(. == "CPEAppletsPlugin"))' | jq 'del(.enabledPluginIds[] | select(. == "CaseAccelerator"))' | jq 'del(.enabledPluginIds[] | select(. == "XTPlugin"))')
+        fi
 
         _GEN_CFG=$(echo $_TMP_JSON | jq '.enabledPluginIds += [ "GenAIAgentPlugin" ]')
         _DATA='{
@@ -1377,46 +1433,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
         log_info "GenAIAgentPlugin already enabled for desktop '${_DNAME}'"
       fi
 
-
-      # check genaiAgentRepositorySearch
-      log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
-
-      _GENAI_REPOSEARCH=$(echo $RESPONSE | jq '.desktop.layoutConfig.features[] | select(.id=="genaiAgentRepositorySearch")')
-      if [[ -z "${_GENAI_REPOSEARCH}" ]]; then
-
-
-        # se non presente aggiorna layout  
-        _DESK_DEF_REPO_ID=$(echo $RESPONSE | jq .desktop.defaultRepositoryId | sed 's/"//g')
-
-# ??? verify original repositoryIds
-        _LAYOUT_FEATURES_UPDATED=$(echo $RESPONSE | jq '.desktop.layoutConfig.features += [ {
-                "id": "genaiAgentRepositorySearch",
-                "repositoryIds": ["'${_DESK_DEF_REPO_ID}'"],
-                "defaultRepositoryId": "'${_DESK_DEF_REPO_ID}'" }]')
-
-        _LAYOUT_FEATURES_NORMALIZED=$(echo $_LAYOUT_FEATURES_UPDATED | sed 's/EXPANDED_ON_SELECT/expandedOnSelect/g' \
-                                        | sed 's/DETAILS/details/g' \
-                                        | sed 's/MAGAZINE/magazine/g' \
-                                        | sed 's/FILMSTRIP/filmstrip/g')
-
-        _UPDATED_LAYOUT_CONFIG_SECTION=$(echo $_LAYOUT_FEATURES_NORMALIZED | jq '.desktop.layoutConfig')
-        _DATA='{
-              "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
-            }'
-
-        url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
-
-        RESPONSE2=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
-
-        _ERR_MESSAGE=$(echo $RESPONSE2 | jq .message | sed 's/"//g' | sed 's/null//g')
-        _ERR_STATUS=$(echo $RESPONSE2 | jq .status | sed 's/null//g')
-
-        if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
-          log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
-        fi
-      else
-        log_warning "Feature 'genaiAgentRepositorySearch' not found for desktop '${_DNAME}'"
-      fi
+      updateDesktopLayoutForGenaiAgentRepositorySearch "${_DNAME}"
 
     else
       log_warning "Desktop '${_DNAME}' not found."
