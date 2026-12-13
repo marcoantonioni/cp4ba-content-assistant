@@ -404,30 +404,6 @@ graphQlEnableSummarizationSubs() {
 
 }
 
-#------------------------------------------------------
-testGraphQL_QueryDocument() {
-
-
-# "symbolicName": "MYOS1",
-# "id": "{9EE7F3F8-F915-401E-AA01-095F2FCCE059}"
-# 
-# "symbolicName": "MYOS2",
-# "id": "{430AE5C7-F469-47A2-89EE-15290A056EE5}"
-
-  _OS_ID=$(graphQlGetObjectStoreIdByName "MYOS2")
-  echo "_OS_ID:$_OS_ID"
-  _OBJ_DOCUMENT_CLASS=$(graphQlQueryDocumentClass "${_OS_ID}" "Document")
-  _OBJ_ID=$(echo "$_OBJ_DOCUMENT_CLASS" | jq .data.classDescription.id | sed 's/"//g')
-  echo "Document class id=$_OBJ_ID"
-}
-
-testGraphQL_EnableGenAI() {
-  _OS_NAME="MYOS2"
-  _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
-  graphQlEnableGenAI "${_OS_NAME}" "${_OS_ID}"
-}
-
-
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 # DUPLICATE from cp4ba-create-secrets.sh
 #-----------------------------------------------------------------
@@ -1063,6 +1039,15 @@ cacmsAIServicesMetadataRemovePackage() {
 }
 
 #-----------------------------------------------------------------
+_restartDeployment() {
+  _DEPLOYMENT_NAME=$1
+  _POD_COUNT=$(oc get pods -n ${CP4BA_INST_NAMESPACE} | grep "${_DEPLOYMENT_NAME}" | wc -l)
+  log_info "Restarting pods for deployment '${_DEPLOYMENT_NAME}' (${_POD_COUNT} pods)"
+  oc get pods -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep "${_DEPLOYMENT_NAME}" | awk '{print $1}' | xargs oc delete pod -n cp4ba-baw-cacms-auth-sandbox 2>/dev/null 2>/dev/null 1>/dev/null
+  return 0
+}
+
+#-----------------------------------------------------------------
 _waitDeploymentReady() {
   _DEPLOYMENT_NAME=$1
 
@@ -1101,6 +1086,12 @@ _waitDeploymentReady() {
     sleep 1
   done
   return 1
+}
+
+_restartAndWaitDeployment() {
+  _DEPLOYMENT_NAME=$1
+  _restartDeployment "${_DEPLOYMENT_NAME}" 
+  _waitDeploymentReady "${_DEPLOYMENT_NAME}"
 }
 
 _waitJobCompleted() {
@@ -1265,6 +1256,8 @@ EOF
 cacmsAIServicesPluginCopyToNAVPod() {
   log_info "Copy plugin to ICN pod"
 
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
+
   _JAR_FILE="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}/genaiAgentPlugin.jar"
   if [[ ! -f "${_JAR_FILE}" ]]; then
     log_error "Cannot find jar file '${_JAR_FILE}'"
@@ -1287,6 +1280,8 @@ cacmsAIServicesPluginCopyToNAVPod() {
 #-----------------------------------------------------------------
 cacmsAIServicesPluginConfigureNavigator() {
   log_info "Configure plugin for Navigator"
+
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
 
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
 
@@ -1316,6 +1311,8 @@ cacmsAIServicesPluginConfigureNavigator() {
       _P_NAME=$(echo $RESPONSE | jq .plugin.name | sed 's/"//g')
       _P_VER=$(echo $RESPONSE | jq .plugin.version | sed 's/"//g')
       log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
+
+      _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
     fi
   fi
 
@@ -1327,14 +1324,16 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
   log_info "Configure desktops for Navigator"
 
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
+
   _DESKTOP_NAMES=()
-  IFS="," read -ra _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
+  IFS="," read -a _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
   unset IFS
 
   for _DNAME in ${_DESKTOP_NAMES[@]}; 
   do 
 
-    log_info "Configuring desktop '${_DNAME}'"
+    log_info "Configuring desktop '${_CLR_YELLOW}${_DNAME}'${_CLR_GREEN}"
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
     RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
 
@@ -1360,16 +1359,18 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
             }
           }'
 
+        # disable all plugins
+        _DATA=$(echo ${_DATA} | jq '.generalConfig.pluginOptions.enableAllPlugins=false' | jq .)
         url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
 
-        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+        RESPONSE2=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
 
-        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
-        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+        _ERR_MESSAGE=$(echo $RESPONSE2 | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE2 | jq .status | sed 's/null//g')
 
         if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
           log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
-          break
+          echo $RESPONSE2 | jq .
         fi
 
       else
@@ -1377,18 +1378,20 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
       fi
 
 
-      # check genaiAgentRepositorySearch in
+      # check genaiAgentRepositorySearch
+      log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
 
       _GENAI_REPOSEARCH=$(echo $RESPONSE | jq '.desktop.layoutConfig.features[] | select(.id=="genaiAgentRepositorySearch")')
       if [[ -z "${_GENAI_REPOSEARCH}" ]]; then
-        log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
+
 
         # se non presente aggiorna layout  
         _DESK_DEF_REPO_ID=$(echo $RESPONSE | jq .desktop.defaultRepositoryId | sed 's/"//g')
 
+# ??? verify original repositoryIds
         _LAYOUT_FEATURES_UPDATED=$(echo $RESPONSE | jq '.desktop.layoutConfig.features += [ {
                 "id": "genaiAgentRepositorySearch",
-                "repositoryIds": ["'${_DNAME}'"],
+                "repositoryIds": ["'${_DESK_DEF_REPO_ID}'"],
                 "defaultRepositoryId": "'${_DESK_DEF_REPO_ID}'" }]')
 
         _LAYOUT_FEATURES_NORMALIZED=$(echo $_LAYOUT_FEATURES_UPDATED | sed 's/EXPANDED_ON_SELECT/expandedOnSelect/g' \
@@ -1400,19 +1403,19 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
         _DATA='{
               "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
             }'
-# echo $_DATA | jq .
+
         url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
 
-        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+        RESPONSE2=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
 
-        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
-        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+        _ERR_MESSAGE=$(echo $RESPONSE2 | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE2 | jq .status | sed 's/null//g')
 
         if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
           log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
-          break
         fi
-
+      else
+        log_warning "Feature 'genaiAgentRepositorySearch' not found for desktop '${_DNAME}'"
       fi
 
     else
@@ -1520,7 +1523,7 @@ cacmsFindExistingEnhPermTextExtraction() {
 }
 
 #-----------------------------------------------------------------
-cacmsEnableEnhPermanentTextExtraction() {
+cacmsEnableEnhancedPermanentTextExtraction() {
   _OS_ID=$1
   _OS_NAME=$2
   _CLASS_NAME=$3
@@ -1574,9 +1577,11 @@ cacmsEnableEnhPermanentTextExtraction() {
 }
 
 #-----------------------------------------------------------------
-cacmsEnableEnhPermTextExtraction() {
+cacmsEnableWatsonxExtractionAction() {
   _OS_ID=$1
   _OS_NAME=$2
+
+  log_info "Enabling watsonx extraction action on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
 
   # convert to hex string
   _API_KEY_HEX=$(echo -n ${CP4BA_INST_CCXAI_API_KEY} | od -An -t x1 | tr -d ' \n')
@@ -1633,6 +1638,65 @@ cacmsEnableEnhPermTextExtraction() {
   fi
 }
 
+
+#-----------------------------------------------------------------
+cacmsEnablePermanentTextExtraction() {
+  _OS_ID=$1
+  _OS_NAME=$2
+  _CLASS_NAME=$3
+
+  log_info "Enabling text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+
+  _DATA='{  
+    "query": "mutation {
+      admUpdateClassDefinition(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        identifier: \"Document\"
+        classDefinitionProperties: {
+          objectProperties: [
+            {
+              identifier: \"TextIndexingPreprocessorDefinitions\"
+              dependentObjectListValue: {
+                modify: [
+                  {
+                    insertAction: {}
+                    properties:[
+                      {DisplayName: \"TIPD Persistent Text Extract\"}
+                    ]
+                    objectProperties:[
+                      {
+                        identifier: \"TextIndexingPreprocessorAction\"
+                        objectReferenceValue:{
+                          identifier: \"{B83DD197-BC50-C401-87B5-8C63B9A00000}\"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ){
+        id
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    return 0
+  else
+    log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    return 1
+  fi
+
+}
+
 #-----------------------------------------------------------------
 cacmsConfigureEnhPermTextExtraction() {
   _ERR=0
@@ -1647,14 +1711,16 @@ cacmsConfigureEnhPermTextExtraction() {
     _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
     if [[ ! -z "${_OS_ID}" ]]; then
 
-      cacmsEnableEnhPermTextExtraction "${_OS_ID}" "${_OS_NAME}"
+      cacmsEnablePermanentTextExtraction "${_OS_ID}" "${_OS_NAME}" "Document"
+
+      cacmsEnableWatsonxExtractionAction "${_OS_ID}" "${_OS_NAME}"
       if [[ $? -eq 0 ]]; then
 
         _INDIP_OBJECTS=$(cacmsFindExistingEnhPermTextExtraction "${_OS_ID}")        
         if [[ ! -z "${_INDIP_OBJECTS}" ]]; then
           _LEN=$(echo "$_INDIP_OBJECTS" | jq '. | length')
           if [[ $_LEN -eq 0 ]]; then
-            cacmsEnableEnhPermanentTextExtraction "${_OS_ID}" "${_OS_NAME}" "Document"
+            cacmsEnableEnhancedPermanentTextExtraction "${_OS_ID}" "${_OS_NAME}" "Document"
             if [[ $? -eq 1 ]]; then
               _ERR=1
             fi
@@ -1819,7 +1885,7 @@ if [[ "${_CMD}" = "install" ]]; then
 
     # ???? verificare URL WX.AI in
     # cacmsCreateProvidersConfigSecrets
-    # cacmsEnableEnhPermTextExtraction
+    # cacmsEnableWatsonxExtractionAction
 
     #------------------------------------------------
 
