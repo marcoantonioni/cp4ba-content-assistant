@@ -614,15 +614,18 @@ EOF
 waitCACMSClusterReady() {
   log_info "Wait for Content Assistant cluster readiness"
 
-  while true;
+  counter=0
+  timeout=60
+  while [ $counter -lt $timeout ];
   do
-  _CAS_READY=$(oc get casclusters.cas.ibm.com -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_CACMS_CAS_CR_NAME} -o jsonpath="{.status.conditions}" | jq '.[] | select(.type=="PostDeployCompleted").status' | sed 's/"//g')
+  _CAS_READY=$(oc get casclusters.cas.ibm.com -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_CACMS_CAS_CR_NAME} -o jsonpath="{.status.conditions}" 2>/dev/null | jq '.[] | select(.type=="PostDeployCompleted").status' 2>/dev/null | sed 's/"//g')
 
     if [[ "${_CAS_READY}" = "True" ]]; then
       break
     else
       sleep 1  
     fi
+    counter=$((counter + 1))
   done
 
 }
@@ -825,11 +828,12 @@ cacmsDeployAIServices() {
 
   oc delete ccxaiservices.ccxaiservices.operator.ibm.com -n ${CP4BA_INST_NAMESPACE} ai-services 2>/dev/null 1>/dev/null
 
-cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
+cat <<EOF | oc apply -f - #2>/dev/null 1>/dev/null
 apiVersion: ccxaiservices.operator.ibm.com/v1
 kind: CCXAIServices
 metadata:
   name: ai-services
+  namespace: ${CP4BA_INST_NAMESPACE}
   labels:
     app.kubernetes.io/instance: ibm-ccx-ai-services
     app.kubernetes.io/managed-by: ibm-ccx-ai-services
@@ -1043,7 +1047,7 @@ _restartDeployment() {
   _DEPLOYMENT_NAME=$1
   _POD_COUNT=$(oc get pods -n ${CP4BA_INST_NAMESPACE} | grep "${_DEPLOYMENT_NAME}" | wc -l)
   log_info "Restarting pods for deployment '${_DEPLOYMENT_NAME}' (${_POD_COUNT} pods)"
-  oc get pods -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep "${_DEPLOYMENT_NAME}" | awk '{print $1}' | xargs oc delete pod -n cp4ba-baw-cacms-auth-sandbox 2>/dev/null 2>/dev/null 1>/dev/null
+  oc get pods -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep "${_DEPLOYMENT_NAME}" | awk '{print $1}' | xargs oc delete pod -n ${CP4BA_INST_NAMESPACE} 2>/dev/null 2>/dev/null 1>/dev/null
   return 0
 }
 
@@ -1055,6 +1059,14 @@ _waitDeploymentReady() {
   while true; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  while true; do
+    _ST_JSON=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status.conditions}" 2>/dev/null)
+    if [[ ! -z "${_ST_JSON}" ]]; then
       break
     fi
     sleep 1
@@ -1307,12 +1319,17 @@ cacmsAIServicesPluginConfigureNavigator() {
       log_error "Plugin 'GenAIAgentPlugin' not installed, error:"
       log_error "${RESPONSE}"
     else
-      _P_ID=$(echo $RESPONSE | jq .plugin.id | sed 's/"//g')
-      _P_NAME=$(echo $RESPONSE | jq .plugin.name | sed 's/"//g')
-      _P_VER=$(echo $RESPONSE | jq .plugin.version | sed 's/"//g')
-      log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
+      _P_ID=$(echo $RESPONSE | jq .plugin.id 2>/dev/null | sed 's/"//g')
+      _P_NAME=$(echo $RESPONSE | jq .plugin.name 2>/dev/null | sed 's/"//g')
+      _P_VER=$(echo $RESPONSE | jq .plugin.version 2>/dev/null | sed 's/"//g')
 
-      _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
+      if [[ ! -z "${_P_ID}" && ! -z "${_P_NAME}" && ! -z "${_P_VER}" ]]; then
+        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
+        _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
+      else
+        log_error "Unknown error"
+        echo $echo $RESPONSE
+      fi
     fi
   fi
 
@@ -1362,6 +1379,7 @@ updateDesktopLayoutForGenaiAgentRepositorySearch() {
 
       if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
         log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+        echo $RESPONSE | jq .
       fi
     fi
   else
@@ -1401,14 +1419,14 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
         log_info "Enable GenAIAgentPlugin for desktop '${_DNAME}'"
 
+        # if [[ "${_DNAME}" = "baw" ]]; then
+        #   # workaround, remove plugins because strange error during update
+        #   _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq 'del(.enabledPluginIds[] | select(. == "CPEAppletsPlugin"))' | jq 'del(.enabledPluginIds[] | select(. == "CaseAccelerator"))' | jq 'del(.enabledPluginIds[] | select(. == "XTPlugin"))')
+        # fi
+
         # add "GenAIAgentPlugin"
-        # NO for baw _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
-
-        if [[ "${_DNAME}" = "baw" ]]; then
-          _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq 'del(.enabledPluginIds[] | select(. == "CPEAppletsPlugin"))' | jq 'del(.enabledPluginIds[] | select(. == "CaseAccelerator"))' | jq 'del(.enabledPluginIds[] | select(. == "XTPlugin"))')
-        fi
-
-        _GEN_CFG=$(echo $_TMP_JSON | jq '.enabledPluginIds += [ "GenAIAgentPlugin" ]')
+        _PLUG_OPTS=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
+        _GEN_CFG=$(echo $_PLUG_OPTS | jq '.enabledPluginIds += [ "GenAIAgentPlugin" ]')
         _DATA='{
             "generalConfig": {
               "pluginOptions": '$_GEN_CFG'
@@ -1417,16 +1435,17 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
         # disable all plugins
         _DATA=$(echo ${_DATA} | jq '.generalConfig.pluginOptions.enableAllPlugins=false' | jq .)
+
         url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
 
-        RESPONSE2=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
 
-        _ERR_MESSAGE=$(echo $RESPONSE2 | jq .message | sed 's/"//g' | sed 's/null//g')
-        _ERR_STATUS=$(echo $RESPONSE2 | jq .status | sed 's/null//g')
+        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
 
         if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
           log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
-          echo $RESPONSE2 | jq .
+          echo $RESPONSE | jq .
         fi
 
       else
@@ -1662,40 +1681,13 @@ cacmsEnablePermanentTextExtraction() {
   _OS_NAME=$2
   _CLASS_NAME=$3
 
-  log_info "Enabling text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
-
   _DATA='{  
-    "query": "mutation {
-      admUpdateClassDefinition(
-        repositoryIdentifier: \"'${_OS_ID}'\"
-        identifier: \"Document\"
-        classDefinitionProperties: {
-          objectProperties: [
-            {
-              identifier: \"TextIndexingPreprocessorDefinitions\"
-              dependentObjectListValue: {
-                modify: [
-                  {
-                    insertAction: {}
-                    properties:[
-                      {DisplayName: \"TIPD Persistent Text Extract\"}
-                    ]
-                    objectProperties:[
-                      {
-                        identifier: \"TextIndexingPreprocessorAction\"
-                        objectReferenceValue:{
-                          identifier: \"{B83DD197-BC50-C401-87B5-8C63B9A00000}\"
-                        }
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          ]
+    "query": "{
+      admClassDefinition(repositoryIdentifier:\"'${_OS_NAME}'\" identifier: \"DocumentClassDefinition\") {
+        symbolicName
+        propertyDefinitions {
+          symbolicName
         }
-      ){
-        id
       }
     }"
   }'
@@ -1703,15 +1695,64 @@ cacmsEnablePermanentTextExtraction() {
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  _ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
 
-  _ERRORS=$(echo $RESPONSE | jq .errors)
-  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    return 0
+  # skip se già presente
+  if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
+
+    log_info "Enabling text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+
+    _DATA='{  
+      "query": "mutation {
+        admUpdateClassDefinition(
+          repositoryIdentifier: \"'${_OS_ID}'\"
+          identifier: \"Document\"
+          classDefinitionProperties: {
+            objectProperties: [
+              {
+                identifier: \"TextIndexingPreprocessorDefinitions\"
+                dependentObjectListValue: {
+                  modify: [
+                    {
+                      insertAction: {}
+                      properties:[
+                        {DisplayName: \"TIPD Persistent Text Extract\"}
+                      ]
+                      objectProperties:[
+                        {
+                          identifier: \"TextIndexingPreprocessorAction\"
+                          objectReferenceValue:{
+                            identifier: \"{B83DD197-BC50-C401-87B5-8C63B9A00000}\"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ){
+          id
+        }
+      }"
+    }'
+
+    url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+                -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+    _ERRORS=$(echo $RESPONSE | jq .errors)
+    if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+      return 0
+    else
+      log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+      echo $RESPONSE
+      return 1
+    fi
   else
-    log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
-    return 1
+    log_info "Text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}' already configured"
   fi
-
 }
 
 #-----------------------------------------------------------------
@@ -1885,11 +1926,7 @@ if [[ "${_CMD}" = "install" ]]; then
     # TEST
     #log_warning ">>> TEST CODE"    
 
-    #cacmsConfigureEnhPermTextExtraction
-    #waitDeploymentsAndJobs
-
     #cacmsActivateContentAssistantGenAI
-    #cacmsConfigureEnhPermTextExtraction
 
     #cacmsDeployAIServices
 
@@ -1897,8 +1934,10 @@ if [[ "${_CMD}" = "install" ]]; then
     #cacmsAIServicesMetadataExtractPackages
     #cacmsAIServicesMetadataCopyToCPEPod
     
-    #cacmsAIServicesPluginConfigureNavigatorDesktops
-    #exit 0
+    cacmsAIServicesPluginConfigureNavigatorDesktops
+
+    #cacmsConfigureEnhPermTextExtraction
+    exit 0
 
     # ???? verificare URL WX.AI in
     # cacmsCreateProvidersConfigSecrets
