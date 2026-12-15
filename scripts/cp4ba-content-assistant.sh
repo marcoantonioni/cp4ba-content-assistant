@@ -975,7 +975,7 @@ EOF
 }
 
 #-----------------------------------------------------------------
-cacmsAIServicesMetadataCheckPackages() {
+cacmsCheckPackages() {
 
   if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" || ! -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" ]]; then
     log_error "Cannot find installation file 'CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH=${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
@@ -987,6 +987,11 @@ cacmsAIServicesMetadataCheckPackages() {
       log_error "Cannot find installation fix file 'CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH=${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
       exit 1
     fi
+  fi
+
+  if [[ -z "${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}" || ! -f "${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}" ]]; then
+    log_error "Cannot find installation file 'CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH=${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}'"
+    exit 1
   fi
 
   if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
@@ -1004,14 +1009,19 @@ cacmsAIServicesMetadataCheckPackages() {
 }
 
 #-----------------------------------------------------------------
-cacmsAIServicesMetadataExtractPackages() {
+cacmsExtractPackages() {
 
-  log_info "Unpacking base package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
+  log_info "Unpacking base packages"
 
   if [[ ! -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" ]]; then
     log_error "Cannot find installation package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}'"
     exit 1
   fi
+  if [[ ! -f "${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}" ]]; then
+    log_error "Cannot find installation package '${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}'"
+    exit 1
+  fi
+
 
   unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
   if [[ -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
@@ -1026,17 +1036,24 @@ cacmsAIServicesMetadataExtractPackages() {
     fi
   fi
 
-  log_info "Prepared installation package in folder '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+  log_info "Unpacking fix package '${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}'"
+  unzip -o "${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
 
   return 0
 }
 
 #-----------------------------------------------------------------
-cacmsAIServicesMetadataRemovePackage() {
-  log_info "Remove temporary contents from '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+cacmsRemovePackage() {
   if [[ ! -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
     if [[ -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+      log_info "Remove temporary contents from '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
       rm -fr "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
+    fi
+  fi
+  if [[ ! -z "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+    if [[ -d "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
+      log_info "Remove temporary contents from '${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+      rm -fr "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
     fi
   fi
   return 0
@@ -1276,6 +1293,12 @@ cacmsAIServicesPluginCopyToNAVPod() {
     exit 1
   fi
 
+  _JAR_FILE2="${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}/NavigatorFiles/genaiPlugin.jar"
+  if [[ ! -f "${_JAR_FILE2}" ]]; then
+    log_error "Cannot find jar file '${_JAR_FILE2}'"
+    exit 1
+  fi
+
   # search navigator pod
   _NAV_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-navigator-deploy-" | head -n 1 | awk '{print $1}')
   if [[ ! -z "${_NAV_POD_NAME}" ]]; then
@@ -1285,17 +1308,16 @@ cacmsAIServicesPluginCopyToNAVPod() {
     # copy the local file to /opt/ibm/plugins/genaiAgentPlugin.jar in the ICN pod
     oc cp "${_JAR_FILE}" -n ${CP4BA_INST_NAMESPACE} ${_NAV_POD_NAME}:/opt/ibm/plugins/genaiAgentPlugin.jar 2>/dev/null 1>/dev/null
 
+    # copy the local file to /opt/ibm/plugins/genaiPlugin.jar in the ICN pod
+    oc cp "${_JAR_FILE2}" -n ${CP4BA_INST_NAMESPACE} ${_NAV_POD_NAME}:/opt/ibm/plugins/genaiPlugin.jar 2>/dev/null 1>/dev/null
+
   fi
   return 0
 }
 
 #-----------------------------------------------------------------
-cacmsAIServicesPluginConfigureNavigator() {
-  log_info "Configure plugin for Navigator"
-
-  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
-
-  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
+configureGenAIAgentPlugin() {
+  url="$1"
 
   _DATA='{
       "id": "GenAIAgentPlugin",
@@ -1324,8 +1346,7 @@ cacmsAIServicesPluginConfigureNavigator() {
       _P_VER=$(echo $RESPONSE | jq .plugin.version 2>/dev/null | sed 's/"//g')
 
       if [[ ! -z "${_P_ID}" && ! -z "${_P_NAME}" && ! -z "${_P_VER}" ]]; then
-        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"
-        _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
+        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"        
       else
         log_error "Unknown error"
         echo $echo $RESPONSE
@@ -1333,6 +1354,302 @@ cacmsAIServicesPluginConfigureNavigator() {
     fi
   fi
 
+}
+
+#-----------------------------------------------------------------
+configureGenAIPlugin() {
+  url="$1"
+
+  _DATA='{
+      "id": "GenAIPlugin",
+      "pluginJar": {
+        "filePath": "/opt/ibm/plugins/genaiPlugin.jar",
+        "validateChecksum": false
+      },
+      "orderIndex": 1,
+      "configuration": "{\"desktopSuggestions\":[]}"
+    }'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  # There may be a bug, in case of error the response payload is not well-formed JSON
+  #echo $RESPONSE
+
+  if [[ "${RESPONSE}" == *\"status\":409* ]]; then
+    log_warning "Plugin 'GenAIPlugin' already installed"
+  else
+    if [[ "${RESPONSE}" == *\"status\"* ]]; then
+      log_error "Plugin 'GenAIPlugin' not installed, error:"
+      log_error "${RESPONSE}"
+    else
+      _P_ID=$(echo $RESPONSE | jq .plugin.id 2>/dev/null | sed 's/"//g')
+      _P_NAME=$(echo $RESPONSE | jq .plugin.name 2>/dev/null | sed 's/"//g')
+      _P_VER=$(echo $RESPONSE | jq .plugin.version 2>/dev/null | sed 's/"//g')
+
+      if [[ ! -z "${_P_ID}" && ! -z "${_P_NAME}" && ! -z "${_P_VER}" ]]; then
+        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"        
+      else
+        log_error "Unknown error"
+        echo $echo $RESPONSE
+      fi
+    fi
+  fi
+}
+
+#-----------------------------------------------------------------
+cacmsConfigureContentAssistantGuiArtifacts() {
+  log_info "Configure Content Assistant GUI artefacts"
+
+# -w "%{json}" 
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/logon"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' \
+              -H 'Content-Type: application/x-www-form-urlencoded' -d "desktop=admin" -X POST "${url}")
+  _LOGON_DATA=${RESPONSE:4}
+#echo "${_LOGON_DATA}" | jq .
+  _SEC_TK=$(echo ${_LOGON_DATA} | jq .security_token | sed 's/"//g')
+  _SEC_KEY=$(echo ${_LOGON_DATA} | jq .secret_key | sed 's/"//g')
+
+#    content: "{{ login.content[4:] | from_json }}"
+#    login_jsession: "{{ login.cookies['icn-JSESSIONID'] }}"
+#    cookie_jsessionid_name: icn-JSESSIONID
+
+  # lc_principal_admin_user = cp4admin
+
+
+echo "---------------------------------------"
+echo ">>> GenAI Compare Content List Toolbar"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAICompareContentListToolbar&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+  _DATA='
+    [
+      {
+        "action": "add",
+        "configuration": "MenuConfig",
+        "id": "GenAICompareContentListToolbar",
+        "data": {
+            "name": "GenAI Compare Content List Toolbar",
+            "description": "Content List Toolbar with GenAI Compare",
+            "type": "ContentListToolbar",
+            "items": [
+                "RefreshGrid",
+                "Import",
+                "CreateFolder",
+                "DefaultNew",
+                "Separator",
+                "CompareAction"
+            ]
+        },
+        "update_list_configuration": "ApplicationConfig",
+        "update_list_id": "navigator",
+        "update_list_type": "menus"
+      }
+    ]'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
+              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+
+echo $RESPONSE
+
+echo "---------------------------------------"
+echo ">>> Create Search toolbar menu with Compare"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAICompareSearchResultsToolbar&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+  _DATA='
+    [
+      {
+          "action": "add",
+          "configuration": "MenuConfig",
+          "id": "GenAICompareSearchResultsToolbar",
+          "data": {
+              "name": "GenAI Compare Search Results Toolbar",
+              "description": "Search Results Toolbar with GenAI Compare",
+              "type": "SearchResultsToolbar",
+              "items": [
+                  "RefreshGrid",
+                  "Import",
+                  "ODImport",
+                  "CreateFolder",
+                  "DefaultNew",
+                  "Separator",
+                  "ExportAll",
+                  "CompareAction"
+              ]
+          },
+          "update_list_configuration": "ApplicationConfig",
+          "update_list_id": "navigator",
+          "update_list_type": "menus"
+      }
+    ]'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
+              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+
+echo $RESPONSE
+
+echo "---------------------------------------"
+echo ">>> Create Item context menu with View Versions"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAIItemContextMenu&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+
+  _DATA='
+    [
+      {
+          "action": "add",
+          "configuration": "MenuConfig",
+          "id": "GenAIItemContextMenu",
+          "data": {
+              "name": "GenAI Document Context Menu",
+              "description": "Document Context Menu with View Versions",
+              "type": "ItemContextMenu",
+              "items": [
+                  "View",
+                  "Preview",
+                  "ViewVersionsAction",
+                  "MergeSplit",
+                  "ViewFullReport",
+                  "Edit",
+                  "DefaultEdit",
+                  "DefaultCopy",
+                  "ViewChildDocuments",
+                  "ViewAnnotation",
+                  "DefaultDownload",
+                  "AddToFavorites",
+                  "DeleteFavorite",
+                  "Export",
+                  "EnableSync",
+                  "DisableSync",
+                  "DeleteItem",
+                  "Separator",
+                  "DefaultCheckOut",
+                  "CheckIn",
+                  "Unlock",
+                  "Separator",
+                  "DefaultBox",
+                  "DefaultLink",
+                  "DefaultSendEmail",
+                  "DefaultVersion",
+                  "DefaultFolderActions",
+                  "DefaultPrint",
+                  "DefaultWorkflow",
+                  "DefaultHolds"
+              ]
+          },
+          "update_list_configuration": "ApplicationConfig",
+          "update_list_id": "navigator",
+          "update_list_type": "menus"
+      }
+    ]'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
+              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+
+echo $RESPONSE
+
+echo "---------------------------------------"
+echo ">>> Create Favorites context menu with View Versions"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAIFavoriteItemContextMenu&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+
+  _DATA='
+    [
+      {
+          "action": "add",
+          "configuration": "MenuConfig",
+          "id": "GenAIFavoriteItemContextMenu",
+          "data": {
+              "name": "GenAI Favorite Context Menu",
+              "description": "Favorite Context Menu with View Versions",
+              "type": "FavoriteItemContextMenu",
+              "items": [
+                "View",
+                "Preview",
+                "ViewVersionsAction",
+                "MergeSplit",
+                "Edit",
+                "DefaultEdit",
+                "DefaultCopy",
+                "ViewChildDocuments",
+                "ViewAnnotation",
+                "DefaultDownload",
+                "RenameFavorite",
+                "DeleteFavorite",
+                "EnableSync",
+                "DisableSync",
+                "DeleteItem",
+                "Separator",
+                "DefaultCheckOut",
+                "CheckIn",
+                "Unlock",
+                "Separator",
+                "DefaultBox",
+                "DefaultLink",
+                "DefaultSendEmail",
+                "DefaultVersion",
+                "DefaultFolderActions",
+                "DefaultPrint",
+                "DefaultWorkflow",
+                "DefaultHolds"
+                ]
+          },
+          "update_list_configuration": "ApplicationConfig",
+          "update_list_id": "navigator",
+          "update_list_type": "menus"
+      }
+    ]'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
+              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+
+echo $RESPONSE
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsAssociateMenusToDesktop() {
+  log_info "Configure Content Assistant menus for Desktops"
+
+  # loop desktops
+  _DESKTOP_NAMES=()
+  IFS="," read -a _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
+  unset IFS
+
+  for _DNAME in ${_DESKTOP_NAMES[@]}; 
+  do 
+    url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=update&configuration=DesktopConfig&id=${_DNAME}&application=navigator&login_desktop=admin"
+  _DATA='
+    {
+      "ContentListToolbar":"GenAICompareContentListToolbar",
+      "SearchResultsToolbar":"GenAICompareSearchResultsToolbar",
+      "ItemContextMenu":"GenAIItemContextMenu",
+      "FavoriteItemContextMenu":"GenAIFavoriteItemContextMenu"
+    }'
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
+              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+
+echo $RESPONSE
+
+  done
+
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsConfigureNavigator() {
+  log_info "Configure plugin for Navigator"
+
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
+  configureGenAIAgentPlugin "${url}"
+  configureGenAIPlugin "${url}"
+
+  cacmsConfigureContentAssistantGuiArtifacts
+
+  # configure navigator desktops
+  cacmsConfigureNavDesktops
+
+  # configure-desktop-menus.yml
+  cacmsAssociateMenusToDesktop
+  
+  _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
   return 0
 }
 
@@ -1386,15 +1703,60 @@ updateDesktopLayoutForGenaiAgentRepositorySearch() {
     log_warning "Desktop '${_DNAME}' not found."
   fi
 
+  #--------------------
+  # to be optimized
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
+
+  _ERR_CODE=$(echo $RESPONSE | jq .code | sed 's/"//g' | sed 's/null//g')
+  _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+  if [[ -z "${_ERR_CODE}" && -z "${_ERR_STATUS}" ]]; then
+
+    _GENAI_REPOSEARCH=$(echo $RESPONSE | jq '.desktop.layoutConfig.features[] | select(.id=="genaiRepositorySearch")')
+    if [[ -z "${_GENAI_REPOSEARCH}" ]]; then
+
+      _DESK_DEF_REPO_ID=$(echo $RESPONSE | jq .desktop.defaultRepositoryId | sed 's/"//g')
+
+  # ??? verify original repositoryIds
+      _LAYOUT_FEATURES_UPDATED=$(echo $RESPONSE | jq '.desktop.layoutConfig.features += [ {
+              "id": "genaiRepositorySearch",
+              "repositoryIds": ["'${_DESK_DEF_REPO_ID}'"],
+              "defaultRepositoryId": "'${_DESK_DEF_REPO_ID}'" }]')
+
+      _LAYOUT_FEATURES_NORMALIZED=$(echo $_LAYOUT_FEATURES_UPDATED | sed 's/EXPANDED_ON_SELECT/expandedOnSelect/g' \
+                                      | sed 's/DETAILS/details/g' \
+                                      | sed 's/MAGAZINE/magazine/g' \
+                                      | sed 's/FILMSTRIP/filmstrip/g')
+
+      _UPDATED_LAYOUT_CONFIG_SECTION=$(echo $_LAYOUT_FEATURES_NORMALIZED | jq '.desktop.layoutConfig')
+      _DATA='{
+            "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
+          }'
+
+      url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+
+      RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+
+      _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+      _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+      if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+        log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+        echo $RESPONSE | jq .
+      fi
+    fi
+  else
+    log_warning "Desktop '${_DNAME}' not found."
+  fi
+
   return 0
 }
 
 #-----------------------------------------------------------------
-cacmsAIServicesPluginConfigureNavigatorDesktops() {
+cacmsConfigureNavDesktops() {
 
   log_info "Configure desktops for Navigator"
-
-  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
 
   _DESKTOP_NAMES=()
   IFS="," read -a _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
@@ -1404,6 +1766,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
   do 
 
     log_info "Configuring desktop '${_CLR_YELLOW}${_DNAME}'${_CLR_GREEN}"
+
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
     RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
 
@@ -1412,6 +1775,7 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 
     if [[ -z "${_ERR_CODE}" && -z "${_ERR_STATUS}" ]]; then
 
+      #--------------------------------------------------------
       # check GenAIAgentPlugin in 'enabledPluginIds'
       _IDX=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq '.enabledPluginIds | index("GenAIAgentPlugin")' |sed 's/null//g')
 
@@ -1457,6 +1821,65 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
     else
       log_warning "Desktop '${_DNAME}' not found."
     fi
+
+  #------------------------
+  # to be optimized
+    url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
+
+    _ERR_CODE=$(echo $RESPONSE | jq .code | sed 's/"//g' | sed 's/null//g')
+    _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+    if [[ -z "${_ERR_CODE}" && -z "${_ERR_STATUS}" ]]; then
+
+      #--------------------------------------------------------
+      # check GenAIPlugin in 'enabledPluginIds'
+      _IDX=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq '.enabledPluginIds | index("GenAIPlugin")' |sed 's/null//g')
+
+      if [[ -z "${_IDX}" ]]; then
+
+        log_info "Enable GenAIPlugin for desktop '${_DNAME}'"
+
+        # if [[ "${_DNAME}" = "baw" ]]; then
+        #   # workaround, remove plugins because strange error during update
+        #   _TMP_JSON=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions | jq 'del(.enabledPluginIds[] | select(. == "CPEAppletsPlugin"))' | jq 'del(.enabledPluginIds[] | select(. == "CaseAccelerator"))' | jq 'del(.enabledPluginIds[] | select(. == "XTPlugin"))')
+        # fi
+
+        # add "GenAIPlugin"
+        _PLUG_OPTS=$(echo $RESPONSE | jq .desktop.generalConfig.pluginOptions)
+        _GEN_CFG=$(echo $_PLUG_OPTS | jq '.enabledPluginIds += [ "GenAIPlugin" ]')
+        _DATA='{
+            "generalConfig": {
+              "pluginOptions": '$_GEN_CFG'
+            }
+          }'
+
+        # disable all plugins
+        _DATA=$(echo ${_DATA} | jq '.generalConfig.pluginOptions.enableAllPlugins=false' | jq .)
+
+        url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
+
+        RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -H 'Content-Type: application/json' -d "$_DATA" -X PUT "${url}")
+
+        _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
+        _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
+
+        if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+          log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
+          echo $RESPONSE | jq .
+        fi
+
+      else
+        log_info "GenAIPlugin already enabled for desktop '${_DNAME}'"
+      fi
+
+      updateDesktopLayoutForGenaiAgentRepositorySearch "${_DNAME}"
+
+    else
+      log_warning "Desktop '${_DNAME}' not found."
+    fi
+
+
   # end loop on desktops
   done
 
@@ -1466,10 +1889,10 @@ cacmsAIServicesPluginConfigureNavigatorDesktops() {
 #-----------------------------------------------------------------
 cacmsAIServicesSetupMetadataPluginDesktops() {
   # check package + fix
-  cacmsAIServicesMetadataCheckPackages
+  cacmsCheckPackages
   
   # unzip packages
-  cacmsAIServicesMetadataExtractPackages
+  cacmsExtractPackages
 
   # configure metadata into CPE pod
   cacmsAIServicesMetadataCopyToCPEPod
@@ -1477,14 +1900,11 @@ cacmsAIServicesSetupMetadataPluginDesktops() {
   # copy plugin into Navigator pod
   cacmsAIServicesPluginCopyToNAVPod
 
-  # configure plugin into Navigator pod
-  cacmsAIServicesPluginConfigureNavigator
-
-  # configure navigator desktops
-  cacmsAIServicesPluginConfigureNavigatorDesktops
+  # configure Navigator pod
+  cacmsConfigureNavigator
 
   # remove temp folder
-  cacmsAIServicesMetadataRemovePackage
+  cacmsRemovePackage
 
   return 0
 }
@@ -1929,12 +2349,13 @@ if [[ "${_CMD}" = "install" ]]; then
     #cacmsActivateContentAssistantGenAI
 
     #cacmsDeployAIServices
-
-    #cacmsAIServicesMetadataCheckPackages
-    #cacmsAIServicesMetadataExtractPackages
     #cacmsAIServicesMetadataCopyToCPEPod
+
+    cacmsCheckPackages
+    cacmsExtractPackages
     
-    cacmsAIServicesPluginConfigureNavigatorDesktops
+    cacmsAIServicesPluginCopyToNAVPod
+    cacmsConfigureNavigator
 
     #cacmsConfigureEnhPermTextExtraction
     exit 0
