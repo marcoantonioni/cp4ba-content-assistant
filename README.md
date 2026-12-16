@@ -1,6 +1,6 @@
 # cp4ba-content-assistant
 
-2026-12-14 Work in progress ...
+2026-12-16 Work in progress ... It's almost ready.
 
 ## Install examples
 

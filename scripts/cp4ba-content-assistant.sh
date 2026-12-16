@@ -1397,207 +1397,224 @@ configureGenAIPlugin() {
 }
 
 #-----------------------------------------------------------------
-cacmsConfigureContentAssistantGuiArtifacts() {
-  log_info "Configure Content Assistant GUI artefacts"
+navigatorAdminConfig() {
+  # TBD centralize common code
+  return 0
+}
 
-# -w "%{json}" 
+#-----------------------------------------------------------------
+cacmsConfigureContentAssistantGuiArtifacts() {
+  log_info "Configure Content Assistant GUI Menu"
+
+  _COOKIES="${_INST_TMP_FOLDER}/icn-cookie-$USER-$RANDOM.cks"
 
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/logon"
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' \
-              -H 'Content-Type: application/x-www-form-urlencoded' -d "desktop=admin" -X POST "${url}")
+  RESPONSE=$(curl --cookie-jar ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" \
+              -H 'auth-token-realm: InternalIamRealm' -H 'Content-Type: application/x-www-form-urlencoded' \
+              -d "desktop=admin" -X POST "${url}")
   _LOGON_DATA=${RESPONSE:4}
-#echo "${_LOGON_DATA}" | jq .
   _SEC_TK=$(echo ${_LOGON_DATA} | jq .security_token | sed 's/"//g')
-  _SEC_KEY=$(echo ${_LOGON_DATA} | jq .secret_key | sed 's/"//g')
 
-#    content: "{{ login.content[4:] | from_json }}"
-#    login_jsession: "{{ login.cookies['icn-JSESSIONID'] }}"
-#    cookie_jsessionid_name: icn-JSESSIONID
-
-  # lc_principal_admin_user = cp4admin
-
-
-echo "---------------------------------------"
-echo ">>> GenAI Compare Content List Toolbar"
-
+  #-----------------------------------
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAICompareContentListToolbar&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
-  _DATA='
-    [
-      {
-        "action": "add",
-        "configuration": "MenuConfig",
-        "id": "GenAICompareContentListToolbar",
-        "data": {
-            "name": "GenAI Compare Content List Toolbar",
-            "description": "Content List Toolbar with GenAI Compare",
-            "type": "ContentListToolbar",
-            "items": [
-                "RefreshGrid",
-                "Import",
-                "CreateFolder",
-                "DefaultNew",
-                "Separator",
-                "CompareAction"
-            ]
-        },
-        "update_list_configuration": "ApplicationConfig",
-        "update_list_id": "navigator",
-        "update_list_type": "menus"
-      }
-    ]'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
-              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+  _JSON_POST_DATA='json_post=[
+    {
+      "action":"add",
+      "configuration":"MenuConfig",
+      "id":"GenAICompareContentListToolbar",
+      "data":{
+        "name":"GenAI Compare Content List Toolbar",
+        "description":"Content List Toolbar with GenAI Compare",
+        "type":"ContentListToolbar",
+        "items":["RefreshGrid","Import","CreateFolder","DefaultNew","Separator","CompareAction"]
+      },
+      "update_list_configuration":"ApplicationConfig",
+      "update_list_id":"navigator",
+      "update_list_type":"menus"
+    }
+  ]'
 
-echo $RESPONSE
+  RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode "${_JSON_POST_DATA}" \
+  -X POST "${url}")
 
-echo "---------------------------------------"
-echo ">>> Create Search toolbar menu with Compare"
+  RESPONSE=$(echo "${RESPONSE:4}")
+  _ERRORS=$(echo "${RESPONSE}" | jq .errors | sed 's/^null//g')
+  if [[ ! -z "${_ERRORS}" ]]; then
+    _ERR_NUM=$(echo "${_ERRORS}" | jq .[0].number | sed 's/"//g')
+    _ERR_TEXT=$(echo "${_ERRORS}" | jq .[0].text | sed 's/"//g')
+    log_error "Cannot configure Navigator, error '${_ERR_NUM}' ${_ERR_TEXT}"
+    echo ${RESPONSE} | jq .
+  fi
 
+  #-----------------------------------
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAICompareSearchResultsToolbar&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
-  _DATA='
-    [
-      {
-          "action": "add",
-          "configuration": "MenuConfig",
-          "id": "GenAICompareSearchResultsToolbar",
-          "data": {
-              "name": "GenAI Compare Search Results Toolbar",
-              "description": "Search Results Toolbar with GenAI Compare",
-              "type": "SearchResultsToolbar",
-              "items": [
-                  "RefreshGrid",
-                  "Import",
-                  "ODImport",
-                  "CreateFolder",
-                  "DefaultNew",
-                  "Separator",
-                  "ExportAll",
-                  "CompareAction"
-              ]
-          },
-          "update_list_configuration": "ApplicationConfig",
-          "update_list_id": "navigator",
-          "update_list_type": "menus"
-      }
-    ]'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
-              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+  _JSON_POST_DATA='json_post=[
+    {
+      "action": "add",
+      "configuration": "MenuConfig",
+      "id": "GenAICompareSearchResultsToolbar",
+      "data": {
+          "name": "GenAI Compare Search Results Toolbar",
+          "description": "Search Results Toolbar with GenAI Compare",
+          "type": "SearchResultsToolbar",
+          "items": [
+              "RefreshGrid",
+              "Import",
+              "ODImport",
+              "CreateFolder",
+              "DefaultNew",
+              "Separator",
+              "ExportAll",
+              "CompareAction"
+          ]
+      },
+      "update_list_configuration": "ApplicationConfig",
+      "update_list_id": "navigator",
+      "update_list_type": "menus"
+    }
+  ]'
 
-echo $RESPONSE
+  RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode "${_JSON_POST_DATA}" \
+  -X POST "${url}")
 
-echo "---------------------------------------"
-echo ">>> Create Item context menu with View Versions"
+  RESPONSE=$(echo "${RESPONSE:4}")
+  _ERRORS=$(echo "${RESPONSE}" | jq .errors | sed 's/^null//g')
+  if [[ ! -z "${_ERRORS}" ]]; then
+    _ERR_NUM=$(echo "${_ERRORS}" | jq .[0].number | sed 's/"//g')
+    _ERR_TEXT=$(echo "${_ERRORS}" | jq .[0].text | sed 's/"//g')
+    log_error "Cannot configure Navigator, error '${_ERR_NUM}' ${_ERR_TEXT}"
+    echo ${RESPONSE} | jq .
+  fi
 
+  #-----------------------------------
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAIItemContextMenu&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+  _JSON_POST_DATA='json_post=[
+    {
+      "action": "add",
+      "configuration": "MenuConfig",
+      "id": "GenAIItemContextMenu",
+      "data": {
+          "name": "GenAI Document Context Menu",
+          "description": "Document Context Menu with View Versions",
+          "type": "ItemContextMenu",
+          "items": [
+              "View",
+              "Preview",
+              "ViewVersionsAction",
+              "MergeSplit",
+              "ViewFullReport",
+              "Edit",
+              "DefaultEdit",
+              "DefaultCopy",
+              "ViewChildDocuments",
+              "ViewAnnotation",
+              "DefaultDownload",
+              "AddToFavorites",
+              "DeleteFavorite",
+              "Export",
+              "EnableSync",
+              "DisableSync",
+              "DeleteItem",
+              "Separator",
+              "DefaultCheckOut",
+              "CheckIn",
+              "Unlock",
+              "Separator",
+              "DefaultBox",
+              "DefaultLink",
+              "DefaultSendEmail",
+              "DefaultVersion",
+              "DefaultFolderActions",
+              "DefaultPrint",
+              "DefaultWorkflow",
+              "DefaultHolds"
+          ]
+      },
+      "update_list_configuration": "ApplicationConfig",
+      "update_list_id": "navigator",
+      "update_list_type": "menus"
+    }
+  ]'
 
-  _DATA='
-    [
-      {
-          "action": "add",
-          "configuration": "MenuConfig",
-          "id": "GenAIItemContextMenu",
-          "data": {
-              "name": "GenAI Document Context Menu",
-              "description": "Document Context Menu with View Versions",
-              "type": "ItemContextMenu",
-              "items": [
-                  "View",
-                  "Preview",
-                  "ViewVersionsAction",
-                  "MergeSplit",
-                  "ViewFullReport",
-                  "Edit",
-                  "DefaultEdit",
-                  "DefaultCopy",
-                  "ViewChildDocuments",
-                  "ViewAnnotation",
-                  "DefaultDownload",
-                  "AddToFavorites",
-                  "DeleteFavorite",
-                  "Export",
-                  "EnableSync",
-                  "DisableSync",
-                  "DeleteItem",
-                  "Separator",
-                  "DefaultCheckOut",
-                  "CheckIn",
-                  "Unlock",
-                  "Separator",
-                  "DefaultBox",
-                  "DefaultLink",
-                  "DefaultSendEmail",
-                  "DefaultVersion",
-                  "DefaultFolderActions",
-                  "DefaultPrint",
-                  "DefaultWorkflow",
-                  "DefaultHolds"
-              ]
-          },
-          "update_list_configuration": "ApplicationConfig",
-          "update_list_id": "navigator",
-          "update_list_type": "menus"
-      }
-    ]'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
-              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+  RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode "${_JSON_POST_DATA}" \
+  -X POST "${url}")
 
-echo $RESPONSE
+  RESPONSE=$(echo "${RESPONSE:4}")
+  _ERRORS=$(echo "${RESPONSE}" | jq .errors | sed 's/^null//g')
+  if [[ ! -z "${_ERRORS}" ]]; then
+    _ERR_NUM=$(echo "${_ERRORS}" | jq .[0].number | sed 's/"//g')
+    _ERR_TEXT=$(echo "${_ERRORS}" | jq .[0].text | sed 's/"//g')
+    log_error "Cannot configure Navigator, error '${_ERR_NUM}' ${_ERR_TEXT}"
+    echo ${RESPONSE} | jq .
+  fi
 
-echo "---------------------------------------"
-echo ">>> Create Favorites context menu with View Versions"
-
+  #-----------------------------------
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=multiple&id=GenAIFavoriteItemContextMenu&configuration=MenuConfig&application=navigator&securityTopic=menus.menus&userid=${CP4BA_INST_PAKBA_ADMIN_USER}&login_desktop=admin&desktop=admin"
+  _JSON_POST_DATA='json_post=[
+    {
+      "action": "add",
+      "configuration": "MenuConfig",
+      "id": "GenAIFavoriteItemContextMenu",
+      "data": {
+          "name": "GenAI Favorite Context Menu",
+          "description": "Favorite Context Menu with View Versions",
+          "type": "FavoriteItemContextMenu",
+          "items": [
+            "View",
+            "Preview",
+            "ViewVersionsAction",
+            "MergeSplit",
+            "Edit",
+            "DefaultEdit",
+            "DefaultCopy",
+            "ViewChildDocuments",
+            "ViewAnnotation",
+            "DefaultDownload",
+            "RenameFavorite",
+            "DeleteFavorite",
+            "EnableSync",
+            "DisableSync",
+            "DeleteItem",
+            "Separator",
+            "DefaultCheckOut",
+            "CheckIn",
+            "Unlock",
+            "Separator",
+            "DefaultBox",
+            "DefaultLink",
+            "DefaultSendEmail",
+            "DefaultVersion",
+            "DefaultFolderActions",
+            "DefaultPrint",
+            "DefaultWorkflow",
+            "DefaultHolds"
+            ]
+      },
+      "update_list_configuration": "ApplicationConfig",
+      "update_list_id": "navigator",
+      "update_list_type": "menus"
+    }
+  ]'
 
-  _DATA='
-    [
-      {
-          "action": "add",
-          "configuration": "MenuConfig",
-          "id": "GenAIFavoriteItemContextMenu",
-          "data": {
-              "name": "GenAI Favorite Context Menu",
-              "description": "Favorite Context Menu with View Versions",
-              "type": "FavoriteItemContextMenu",
-              "items": [
-                "View",
-                "Preview",
-                "ViewVersionsAction",
-                "MergeSplit",
-                "Edit",
-                "DefaultEdit",
-                "DefaultCopy",
-                "ViewChildDocuments",
-                "ViewAnnotation",
-                "DefaultDownload",
-                "RenameFavorite",
-                "DeleteFavorite",
-                "EnableSync",
-                "DisableSync",
-                "DeleteItem",
-                "Separator",
-                "DefaultCheckOut",
-                "CheckIn",
-                "Unlock",
-                "Separator",
-                "DefaultBox",
-                "DefaultLink",
-                "DefaultSendEmail",
-                "DefaultVersion",
-                "DefaultFolderActions",
-                "DefaultPrint",
-                "DefaultWorkflow",
-                "DefaultHolds"
-                ]
-          },
-          "update_list_configuration": "ApplicationConfig",
-          "update_list_id": "navigator",
-          "update_list_type": "menus"
-      }
-    ]'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
-              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+  RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode "${_JSON_POST_DATA}" \
+  -X POST "${url}")
 
-echo $RESPONSE
+  RESPONSE=$(echo "${RESPONSE:4}")
+  _ERRORS=$(echo "${RESPONSE}" | jq .errors | sed 's/^null//g')
+  if [[ ! -z "${_ERRORS}" ]]; then
+    _ERR_NUM=$(echo "${_ERRORS}" | jq .[0].number | sed 's/"//g')
+    _ERR_TEXT=$(echo "${_ERRORS}" | jq .[0].text | sed 's/"//g')
+    log_error "Cannot configure Navigator, error '${_ERR_NUM}' ${_ERR_TEXT}"
+    echo ${RESPONSE} | jq .
+  fi
+
+  if [[ -f "${_COOKIES}" ]]; then
+    rm "${_COOKIES}"
+  fi
 
   return 0
 }
@@ -1606,6 +1623,15 @@ echo $RESPONSE
 cacmsAssociateMenusToDesktop() {
   log_info "Configure Content Assistant menus for Desktops"
 
+  _COOKIES="${_INST_TMP_FOLDER}/icn-cookie-$USER-$RANDOM.cks"
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/logon"
+  RESPONSE=$(curl --cookie-jar ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" \
+              -H 'auth-token-realm: InternalIamRealm' -H 'Content-Type: application/x-www-form-urlencoded' \
+              -d "desktop=admin" -X POST "${url}")
+  _LOGON_DATA=${RESPONSE:4}
+  _SEC_TK=$(echo ${_LOGON_DATA} | jq .security_token | sed 's/"//g')
+
   # loop desktops
   _DESKTOP_NAMES=()
   IFS="," read -a _DESKTOP_NAMES <<< "${CP4BA_INST_CCXAI_NAVIGATOR_DESKTOPS}"
@@ -1613,20 +1639,37 @@ cacmsAssociateMenusToDesktop() {
 
   for _DNAME in ${_DESKTOP_NAMES[@]}; 
   do 
+    log_info "Content Assistant menus for desktop '${_DNAME}'"
+
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=update&configuration=DesktopConfig&id=${_DNAME}&application=navigator&login_desktop=admin"
-  _DATA='
+
+  _JSON_POST_DATA='json_post=[
     {
       "ContentListToolbar":"GenAICompareContentListToolbar",
       "SearchResultsToolbar":"GenAICompareSearchResultsToolbar",
       "ItemContextMenu":"GenAIItemContextMenu",
       "FavoriteItemContextMenu":"GenAIFavoriteItemContextMenu"
-    }'
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} \
-              -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' -d "${_DATA}" -X POST "${url}")
+    }
+  ]'
 
-echo $RESPONSE
+  RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode "${_JSON_POST_DATA}" \
+  -X POST "${url}")
+
+  RESPONSE=$(echo "${RESPONSE:4}")
+  _ERRORS=$(echo "${RESPONSE}" | jq .errors | sed 's/^null//g')
+  if [[ ! -z "${_ERRORS}" ]]; then
+    _ERR_NUM=$(echo "${_ERRORS}" | jq .[0].number | sed 's/"//g')
+    _ERR_TEXT=$(echo "${_ERRORS}" | jq .[0].text | sed 's/"//g')
+    log_error "Cannot configure Navigator, error '${_ERR_NUM}' ${_ERR_TEXT}"
+    echo ${RESPONSE} | jq .
+  fi
 
   done
+
+  if [[ -f "${_COOKIES}" ]]; then
+    rm "${_COOKIES}"
+  fi
 
   return 0
 }
@@ -1641,6 +1684,7 @@ cacmsConfigureNavigator() {
   configureGenAIAgentPlugin "${url}"
   configureGenAIPlugin "${url}"
 
+  # configure menus
   cacmsConfigureContentAssistantGuiArtifacts
 
   # configure navigator desktops
@@ -1683,6 +1727,7 @@ updateDesktopLayoutForGenaiAgentRepositorySearch() {
                                       | sed 's/FILMSTRIP/filmstrip/g')
 
       _UPDATED_LAYOUT_CONFIG_SECTION=$(echo $_LAYOUT_FEATURES_NORMALIZED | jq '.desktop.layoutConfig')
+
       _DATA='{
             "layoutConfig": '${_UPDATED_LAYOUT_CONFIG_SECTION}'
           }'
@@ -1697,6 +1742,7 @@ updateDesktopLayoutForGenaiAgentRepositorySearch() {
       if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
         log_error "Cannot update desktop layout '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
         echo $RESPONSE | jq .
+        echo "Sent payload: $_DATA"
       fi
     fi
   else
@@ -1867,6 +1913,7 @@ cacmsConfigureNavDesktops() {
         if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
           log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
           echo $RESPONSE | jq .
+          echo "Sent payload: $_DATA"
         fi
 
       else
@@ -2351,14 +2398,17 @@ if [[ "${_CMD}" = "install" ]]; then
     #cacmsDeployAIServices
     #cacmsAIServicesMetadataCopyToCPEPod
 
-    cacmsCheckPackages
-    cacmsExtractPackages
+    #cacmsCheckPackages
+    #cacmsExtractPackages
     
-    cacmsAIServicesPluginCopyToNAVPod
-    cacmsConfigureNavigator
+    #cacmsAIServicesPluginCopyToNAVPod
+    #cacmsConfigureNavigator
 
     #cacmsConfigureEnhPermTextExtraction
-    exit 0
+
+    #updateDesktopLayoutForGenaiAgentRepositorySearch "baw"
+
+    #exit 0
 
     # ???? verificare URL WX.AI in
     # cacmsCreateProvidersConfigSecrets
