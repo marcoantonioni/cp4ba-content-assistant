@@ -1,6 +1,6 @@
 # cp4ba-content-assistant
 
-2026-12-16 Work in progress ... It's almost ready.
+2026-12-24 Work in progress ... It's almost ready... The only thing missing is the 'reasoning' pod, which seems to be using an incorrect URL for OIDC authentication....
 
 ## Install examples
 

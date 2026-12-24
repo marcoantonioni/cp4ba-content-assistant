@@ -14,6 +14,7 @@ _CLUSTER_DOMAIN=""
 IAM_ACCESS_TK=""
 ZEN_TK=""
 
+_INDIP_OBJECTS=""
 
 #--------------------------------------------------------
 _CLR_RED="\033[0;31m"   #'0;31' is Red's ANSI color code
@@ -404,8 +405,6 @@ graphQlEnableSummarizationSubs() {
 
 }
 
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-# DUPLICATE from cp4ba-create-secrets.sh
 #-----------------------------------------------------------------
 createGlobalCACert() {
   if [[ ! -z "${CP4BA_INST_SECRET_NAME_GLOBAL_CA}" ]]; then
@@ -417,11 +416,11 @@ createGlobalCACert() {
 
       oc delete secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} 2>/dev/null 1>/dev/null
 
-      oc create secret -n ${CP4BA_INST_NAMESPACE} tls ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} --cert="${_CRT_TARGET_FOLDER}/client.cert" --key="${_CRT_TARGET_FOLDER}/client.key" 2>/dev/null 1>/dev/null
+      oc create secret -n ${CP4BA_INST_NAMESPACE} tls ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} --cert="${_CRT_TARGET_FOLDER}/ca.cert" --key="${_CRT_TARGET_FOLDER}/ca.key" 2>/dev/null 1>/dev/null
 
       rm -fr "${_CRT_TARGET_FOLDER}"
     else
-      log_error "Cannoyt create global certificate for secret '${CP4BA_INST_SECRET_NAME_GLOBAL_CA}'"
+      log_error "Cannot create global certificate for secret '${CP4BA_INST_SECRET_NAME_GLOBAL_CA}'"
       exit 1
     fi
   fi
@@ -446,7 +445,8 @@ createDefaultCACert() {
 
           oc delete secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} 2>/dev/null 1>/dev/null
 
-          oc create secret -n ${CP4BA_INST_NAMESPACE} tls ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} --cert="${_CRT_FILE}" --key="${_KEY_FILE}" 2>/dev/null 1>/dev/null
+          # Opaque, only CRT
+          oc create secret generic -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} --from-file=tls.crt="${_CRT_FILE}" 2>/dev/null 1>/dev/null
 
           rm "${_KEY_FILE}"
           rm "${_CRT_FILE}"
@@ -464,7 +464,7 @@ createDefaultCACert() {
     fi
   fi
 }
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
 
 #-------------------------------
 verifySecrets() {
@@ -828,7 +828,7 @@ cacmsDeployAIServices() {
 
   oc delete ccxaiservices.ccxaiservices.operator.ibm.com -n ${CP4BA_INST_NAMESPACE} ai-services 2>/dev/null 1>/dev/null
 
-cat <<EOF | oc apply -f - #2>/dev/null 1>/dev/null
+cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
 apiVersion: ccxaiservices.operator.ibm.com/v1
 kind: CCXAIServices
 metadata:
@@ -845,9 +845,12 @@ spec:
   license:
     accept: true
   core_mcp_server_configuration:
-    custom_configmap:
-      - is_env: true
-        name: core-mcp-override-custom-configmap
+    core_mcp_production_setting:
+      log_level: debug
+    replica_count: 1
+    #custom_configmap:
+    #  - is_env: true
+    #    name: core-mcp-override-custom-configmap
   shared_configuration:
     # CP4A | FNCM
     sc_deployment_context: "CP4A"
@@ -866,7 +869,7 @@ spec:
       value: ""
     sc_enable_instana_metric_collection: false
     sc_generate_sample_network_policies: false
-    trusted_certificate_list: ['${CP4BA_INST_SECRET_NAME_GLOBAL_CA}', '${CP4BA_INST_SECRET_NAME_DEFAULT_CA}']
+    trusted_certificate_list: [${CP4BA_INST_CCXAI_TRUSTED_CERT_LIST}]
     storage_configuration:
       sc_slow_file_storage_classname: "${CP4BA_INST_SC_FILE}"
       sc_block_storage_classname: "${CP4BA_INST_SC_BLOCK}"
@@ -875,6 +878,7 @@ spec:
     show_sensitive_logs: true
 
   reasoning_service_configuration:
+    replica_count: 1
     reasoning_service_production_setting:
       timezone: "Etc/UTC"
       # Options lower-case: DEBUG, INFO, WARNING, ERROR, CRITICAL
@@ -897,6 +901,7 @@ EOF
 #-----------------------------------------------------------------
 waitAIServicesDeploymentReadiness() {
   log_warning ">>> waitAIServicesDeploymentReadiness Not YET IMPLEMENTED"
+  sleep 30
   return 0
 }
 
@@ -907,6 +912,8 @@ cacmsCreateMcpConfigMap() {
   # crea cm core-mcp-override-custom-configmap
   oc delete cm -n ${CP4BA_INST_NAMESPACE} core-mcp-override-custom-configmap 2>/dev/null 1>/dev/null
 
+# _OIDCISSUER=$(curl -sk "https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/oidc/endpoint/OP/.well-known/openid-configuration" | jq .jwks_uri | sed 's/"//g')
+
 cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
 apiVersion: v1
 kind: ConfigMap
@@ -914,7 +921,14 @@ metadata:
   name: core-mcp-override-custom-configmap
   namespace: "${CP4BA_INST_NAMESPACE}"
 data:
+  AUTH_MODE: "dual"
+  OIDC_CONFIG_URL: "https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/ccxai/mcpserver/.well-known/openid-configuration"
+  OIDC_AUTHORIZATION_SERVER: "https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/idprovider/v1/auth"
+  OIDC_JWKS_URL: "https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/auth/jwks"
+  OIDC_ISSUER: "KNOXSSO,https://127.0.0.1:443/idauth/oidc/endpoint/OP"
+  OIDC_REQUIRED_SCOPES: "openid,profile,email"
   MCP_SERVER_BASE_URL: "https://core-mcp-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}"
+  IDP_CERT_PATH: ""
 EOF
 }
 
@@ -926,7 +940,7 @@ cacmsCreateProvidersConfigSecrets() {
   if [[ -z "${CP4BA_INST_CCXAI_API_KEY}" || 
         -z "${CP4BA_INST_CCXAI_PRJ_ID}" ||
         -z "${CP4BA_INST_CCXAI_MODEL_NAME}" ||
-        -z "${CP4BA_INST_CCXAI_PROVIDER_URL}"
+        -z "${CP4BA_INST_CCXAI_PROVIDER_TEXT_EXTRACTION_URL}"
      ]]; then
     log_error "Empty values for secret 'ibm-providers-config-secret', reasoning service need it, update secret with correct values"
   fi
@@ -956,21 +970,6 @@ stringData:
       }
     }
 EOF
-
-
-cat <<EOF | oc apply -f - 2>/dev/null 1>/dev/null
-apiVersion: v1
-kind: Secret
-metadata:
-  name: mcp-oauth-client-secret
-  namespace: "${CP4BA_INST_NAMESPACE}"
-type: Opaque
-stringData:
-  client_id: "cpmanager-client"
-  client_secret: "passw0rd"
-EOF
-
-#   client_secret: "${CP4BA_INST_PAKBA_ADMIN_PWD}"
 
 }
 
@@ -1639,18 +1638,16 @@ cacmsAssociateMenusToDesktop() {
 
   for _DNAME in ${_DESKTOP_NAMES[@]}; 
   do 
-    log_info "Content Assistant menus for desktop '${_DNAME}'"
+    log_info "Set GenAI menus for desktop '${_DNAME}'"
 
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=update&configuration=DesktopConfig&id=${_DNAME}&application=navigator&login_desktop=admin"
 
-  _JSON_POST_DATA='json_post=[
-    {
+  _JSON_POST_DATA='json_post={
       "ContentListToolbar":"GenAICompareContentListToolbar",
       "SearchResultsToolbar":"GenAICompareSearchResultsToolbar",
       "ItemContextMenu":"GenAIItemContextMenu",
       "FavoriteItemContextMenu":"GenAIFavoriteItemContextMenu"
-    }
-  ]'
+    }'
 
   RESPONSE=$(curl -b ${_COOKIES} -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'auth-token-realm: InternalIamRealm' -H 'security_token: '${_SEC_TK} -H 'Connection: keep-alive' -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode "${_JSON_POST_DATA}" \
@@ -1680,20 +1677,27 @@ cacmsConfigureNavigator() {
 
   _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
 
+  # give more time to Navigator to complete internal setup for subsequent API calls
+  sleep 30
+
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/plugins"
   configureGenAIAgentPlugin "${url}"
   configureGenAIPlugin "${url}"
 
-  # configure menus
-  cacmsConfigureContentAssistantGuiArtifacts
-
   # configure navigator desktops
   cacmsConfigureNavDesktops
 
-  # configure-desktop-menus.yml
+  # configure menus
+  cacmsConfigureContentAssistantGuiArtifacts
+
+  # configure desktop menus
   cacmsAssociateMenusToDesktop
   
   _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-navigator-deploy"
+
+  # give more time to Navigator to complete internal setup for subsequent API calls
+  sleep 30
+
   return 0
 }
 
@@ -1999,8 +2003,7 @@ cacmsActivateContentAssistantGenAI() {
 
 #-----------------------------------------------------------------
 cacmsFindExistingEnhPermTextExtraction() {
-  _OS_ID=$1
-  _INDIP_OBJECTS=""
+  _OS_ID=$1  
   _DATA='{
     "query": "{
       repositoryObjects(repositoryIdentifier: \"'${_OS_ID}'\", from: \"TxeEnhancedExtractionSettings\") {
@@ -2092,7 +2095,7 @@ cacmsEnableWatsonxExtractionAction() {
   _COS_APIKEY="${_API_KEY_HEX}" 
   _COS_CONN_GUID="${CP4BA_INST_CCXAI_COS_BUCKET_CONN_ID}"  
   _COS_URL="${CP4BA_INST_CCXAI_COS_BUCKET_URL}"
-  _GENAI_URL="${CP4BA_INST_CCXAI_PROVIDER_URL}"
+  _GENAI_URL="${CP4BA_INST_CCXAI_PROVIDER_TEXT_EXTRACTION_URL}"
   _GENAI_APIKEY="${_API_KEY_HEX}"
   _GENAI_SPACE_ID="${CP4BA_INST_CCXAI_SPACE_ID}"
 
@@ -2164,8 +2167,8 @@ cacmsEnablePermanentTextExtraction() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
 
-  # skip se già presente
-  if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
+  # skip if already configured
+  # KEEP COMMENTED to be revised: if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
 
     log_info "Enabling text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
 
@@ -2217,9 +2220,9 @@ cacmsEnablePermanentTextExtraction() {
       echo $RESPONSE
       return 1
     fi
-  else
-    log_info "Text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}' already configured"
-  fi
+  # else
+  #  log_info "Text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}' already configured"
+  # fi
 }
 
 #-----------------------------------------------------------------
@@ -2267,17 +2270,107 @@ cacmsConfigureEnhPermTextExtraction() {
 }
 
 #-----------------------------------------------------------------
+# https://www.ibm.com/docs/en/cloud-paks/cp-biz-automation/26.0.0?topic=ccas-configuring-content-cortex-ai-services-support-external-mcp-clients
+cacmsConfigureAIServicesSupportExtMCPClients() {
+  log_info "Configure AI Services for MCP Clients"
+
+  OAUTH_ADMIN_SECRET=$(oc get secret platform-oidc-credentials -n ${CP4BA_INST_NAMESPACE} -o jsonpath='{.data.OAUTH2_CLIENT_REGISTRATION_SECRET}' | base64 -d)  
+
+  CLIENT_ID="mcp-server-$(openssl rand -hex 8)"
+  CLIENT_SECRET="$(openssl rand -base64 32)"
+
+#           "regexp:.*"
+#         "allow_regexp_redirects": true,
+
+#        \"http://localhost:8002/oauth/callback\",
+#        \"http://localhost:8002/oauth/redirect\",
+#        \"http://localhost:8002/auth/callback\",
+#        \"http://127.0.0.1:8002/oauth/callback\",
+#        \"$MCP_URL/oauth/callback\",
+#        \"$MCP_URL/oauth/redirect\",
+#        \"$MCP_URL/auth/callback\"
+
+  MCP_URL="https://core-mcp-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}"
+
+  curl -sk -X POST -u "oauthadmin:$OAUTH_ADMIN_SECRET" \
+    -H "Content-Type: application/json" \
+    -d "{
+      \"client_id\": \"$CLIENT_ID\",
+      \"client_secret\": \"$CLIENT_SECRET\",
+      \"client_name\": \"CCX Core MCP Server OAuth Client\",
+      \"token_endpoint_auth_method\": \"client_secret_basic\",
+      \"scope\": \"openid profile email\",
+      \"grant_types\": [\"authorization_code\", \"refresh_token\"],
+      \"response_types\": [\"code\", \"token\"],
+      \"application_type\": \"web\",
+      \"subject_type\": \"public\",
+      \"redirect_uris\": [
+        \"regexp:.*\"
+      ],
+      \"allow_regexp_redirects\": true,
+      \"post_logout_redirect_uris\": [
+        \"http://localhost:8002/logout\",
+        \"$MCP_URL/logout\"
+      ],
+      \"preauthorized_scope\": \"openid profile email\",
+      \"introspect_tokens\": true
+    }" \
+    $CPD_URL/oidc/endpoint/OP/registration 
+
+  oc delete secret mcp-oauth-client-secret -n ${CP4BA_INST_NAMESPACE} 2>/dev/null 1>/dev/null
+  
+  oc create secret generic mcp-oauth-client-secret -n ${CP4BA_INST_NAMESPACE} \
+    --from-literal=client_id="$CLIENT_ID" \
+    --from-literal=client_secret="$CLIENT_SECRET" 2>/dev/null 1>/dev/null
+
+  oc patch configmap ibm-ai-services-integration-config -n ${CP4BA_INST_NAMESPACE} --type=merge -p '{
+    "data": {
+      "oidc_client_secret": "mcp-oauth-client-secret"
+    }
+  }' 2>/dev/null 1>/dev/null
+
+  cacmsCreateMcpConfigMap
+
+  oc patch ccxaiservices ai-services -n ${CP4BA_INST_NAMESPACE} --type=merge -p '{
+    "spec": {
+      "core_mcp_server_configuration": {
+        "custom_configmap": [
+          {
+            "name": "core-mcp-override-custom-configmap",
+            "is_env": true
+          }
+        ]
+      }
+    }
+  }' 2>/dev/null 1>/dev/null
+
+  log_info "Restarting MCP Server Deploy"
+  # Delete the pod (it will be recreated by the deployment)
+  oc delete pod -n ${CP4BA_INST_NAMESPACE} -l app.kubernetes.io/name=ibm-core-mcp-server-deploy 2>/dev/null 1>/dev/null
+
+  # Wait for new pod to be ready
+  oc wait --for=condition=ready pod -n ${CP4BA_INST_NAMESPACE} -l app.kubernetes.io/name=ibm-core-mcp-server-deploy --timeout=300s 2>/dev/null 1>/dev/null
+
+# Verify that all resources were created correctly:
+# Secrets exist: mcp-oauth-client-secret and ibm-core-mcp-secret (Redis only)
+# ConfigMaps exist: ibm-ai-services-integration-config and core-mcp-override-custom-configmap
+# CCXAIServices custom resource ai-services is updated
+# MCP server pod is running with correct environment variables (AUTH_MODE=dual and MCP_SERVER_BASE_URL set correctly)
+
+}
+
+#-----------------------------------------------------------------
 # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
 cacmsAIServiceSetup() {
   log_info "Configuring AI Services"
   
   cacmsCreateProvidersConfigSecrets
 
-  cacmsCreateMcpConfigMap
-
   cacmsDeployAIServices
 
   waitAIServicesDeploymentReadiness
+
+  cacmsConfigureAIServicesSupportExtMCPClients
 
   cacmsAIServicesSetupMetadataPluginDesktops
 
@@ -2289,7 +2382,9 @@ cacmsAIServiceSetup() {
 
 #-----------------------------------------------------------------
 cacmsSetup() {
-  verifySecrets
+  #verifySecrets
+  createGlobalCACert
+  createDefaultCACert
   installCACMSOperator
   createCACMSSecrets
   waitOpenSearchClusterReady
@@ -2380,39 +2475,14 @@ log_msg "=============================================================="
 log_info "Content Assistant configuration in namespace '${CP4BA_INST_NAMESPACE}'"
 setTemporaryFolder
 
-getClusterDomain
-
 checkPrerequisites
+
+getClusterDomain
 
 if [[ "${_CMD}" = "install" ]]; then
   if [[ "${CP4BA_INST_CACMS_INSTALL}" = "true" ]]; then
 
     getAdminZenToken
-
-    #------------------------------------------------
-    # TEST
-    #log_warning ">>> TEST CODE"    
-
-    #cacmsActivateContentAssistantGenAI
-
-    #cacmsDeployAIServices
-    #cacmsAIServicesMetadataCopyToCPEPod
-
-    #cacmsCheckPackages
-    #cacmsExtractPackages
-    
-    #cacmsAIServicesPluginCopyToNAVPod
-    #cacmsConfigureNavigator
-
-    #cacmsConfigureEnhPermTextExtraction
-
-    #updateDesktopLayoutForGenaiAgentRepositorySearch "baw"
-
-    #exit 0
-
-    # ???? verificare URL WX.AI in
-    # cacmsCreateProvidersConfigSecrets
-    # cacmsEnableWatsonxExtractionAction
 
     #------------------------------------------------
 
@@ -2429,7 +2499,6 @@ if [[ "${_CMD}" = "install" ]]; then
 
     removeDynamicPackage
 
-    # ??? restartCPEDeployment
   else
     log_warning "Cannot install Content Assistant, variable CP4BA_INST_CACMS_INSTALL not defined or false."
   fi
