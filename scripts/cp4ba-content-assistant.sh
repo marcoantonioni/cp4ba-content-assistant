@@ -2143,17 +2143,33 @@ cacmsEnableWatsonxExtractionAction() {
 
 
 #-----------------------------------------------------------------
-cacmsEnablePermanentTextExtraction() {
-  _OS_ID=$1
-  _OS_NAME=$2
-  _CLASS_NAME=$3
+verifyTextExtractionNotAlreadyInserted() {
+  _OS_NAME=$1
+  _CLASS_NAME=$2
 
   _DATA='{  
     "query": "{
-      admClassDefinition(repositoryIdentifier:\"'${_OS_NAME}'\" identifier: \"DocumentClassDefinition\") {
-        symbolicName
-        propertyDefinitions {
-          symbolicName
+      admClassDefinition(repositoryIdentifier: \"'${_OS_NAME}'\", identifier: \"'${_CLASS_NAME}'\") {
+        properties(includes: [\"TextIndexingPreprocessorDefinitions\"]) {
+          ... on ObjectListProperty {
+            objectListValue {
+              properties(includes: [\"DisplayName\", \"TextIndexingPreprocessorAction\"]) {
+                id
+                ... on StringProperty {
+                  stringValue
+                }
+                ... on ObjectProperty {
+                  objectValue {
+                    ... on IndependentObject {
+                      objectReference {
+                        identifier
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }"
@@ -2162,12 +2178,57 @@ cacmsEnablePermanentTextExtraction() {
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-  #_ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
 
-  # skip if already configured
-  # KEEP COMMENTED to be revised: if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
 
-    log_info "Enabling text extraction on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    # TIPD Persistent Text Extract
+    _TIPD=$(echo $RESPONSE | jq .data.admClassDefinition.properties[0].objectListValue[0].properties[0].stringValue | sed 's/null//g' 2>/dev/null)
+    # TextIndexingPreprocessorAction
+    _TIPA=$(echo $RESPONSE | jq .data.admClassDefinition.properties[0].objectListValue[0].properties[1].id | sed 's/null//g' 2>/dev/null)
+    if [[ ! -z "${_TIPD}" && ! -z "_TIPA" ]]; then
+      return 1
+    fi
+  else
+    # echo $RESPONSE | jq .
+    log_warning "Cannot verify TextIndexingPreprocessorDefinitions already installed, force new configuration" 
+    return 0
+  fi
+  return 0
+}
+
+#-----------------------------------------------------------------
+cacmsEnablePermanentTextExtraction() {
+  _OS_ID=$1
+  _OS_NAME=$2
+  _CLASS_NAME=$3
+
+  verifyTextExtractionNotAlreadyInserted "${_OS_NAME}" "${_CLASS_NAME}"
+  if [[ $? -eq 1  ]]; then    
+    log_warning "Permanent text extraction already enabled on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    return 0
+  fi
+
+#  _DATA='{  
+#    "query": "{
+#      admClassDefinition(repositoryIdentifier:\"'${_OS_NAME}'\" identifier: \"DocumentClassDefinition\") {
+#        symbolicName
+#        propertyDefinitions {
+#          symbolicName
+#        }
+#      }
+#    }"
+#  }'
+#
+#  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+#  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+#              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+#  #_ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
+#
+#  # skip if already configured
+#  # KEEP COMMENTED to be revised: if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
+
+    log_info "Enabling permanent text extraction on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
     _DATA='{  
       "query": "mutation {
