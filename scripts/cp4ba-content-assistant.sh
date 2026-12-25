@@ -194,7 +194,7 @@ graphQlEnableGenAI() {
   _OS_ID=$2
 
   if [[ -z "${_OS_NAME}" || -z "${_OS_ID}" ]]; then
-    log_error "Missing values for objectore, name '${_OS_NAME}' id '${_OS_ID}'"
+    log_error "Missing values for objectore, name '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}' id '${_CLR_YELLOW}${_OS_ID}${_CLR_GREEN}'"
     return 1
   fi
 
@@ -228,14 +228,15 @@ graphQlEnableGenAI() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    log_info "Activated GenaiConfiguration for objectstore '${_OS_NAME}'/'${_OS_ID}'"
-    log_info "AccessCode: ClientManaged"
-    log_info "Service: content-assistant-svc"
-    log_info "Default model: '${CP4BA_INST_CCXAI_MODEL_NAME}'"
-    log_info "Embedding model: '${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}'"    
+    log_info "Activated GenaiConfiguration for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    log_info "AccessCode: ${_CLR_YELLOW}ClientManaged${_CLR_GREEN}"
+    log_info "Service: ${_CLR_YELLOW}content-assistant-svc${_CLR_GREEN}"
+    log_info "Default model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_NAME}${_CLR_GREEN}"
+    log_info "Embedding model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}${_CLR_GREEN}"    
   else
+    _ERR=$(echo ${_ERRORS} | jq .[0].extensions.serverErrorMessage | sed 's/"//g')
     log_error "Cannot activate/modify GenaiConfiguration"
-    echo ${_ERRORS} | jq .
+    log_error "  ERROR: ${_ERR}"
     return 1
   fi
 
@@ -326,7 +327,7 @@ graphQlEnableVectorIndexingSubs() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    log_info "Vector index subscription created for class '${_CLASS_NAME}' in '${_OS_NAME}'"
+    log_info "Vector index subscription created for class '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
   else
     log_error "Cannot create vector index subscription for class '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
     echo ${_ERRORS} | jq .
@@ -394,7 +395,7 @@ graphQlEnableSummarizationSubs() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    log_info "Summarization subscription created for class '${_CLASS_NAME}' in '${_OS_NAME}'"
+    log_info "Summarization subscription created for class '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
   else
     log_error "Cannot create summarization subscription for class '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
     echo ${_ERRORS} | jq .
@@ -651,7 +652,7 @@ createResourceFromFile() {
   fi
 
   if [[ -f "${_FNAME_FULL_PATH}" ]]; then
-    log_info "Create CAS resource '${_FNAME}'"
+    log_info "Create CAS resource '${_CLR_YELLOW}${_FNAME}${_CLR_GREEN}'"
     oc create -f "${_FNAME_FULL_PATH}" 2>/dev/null 1>/dev/null
   else
     log_error "Cannot find file '${_FNAME}'"
@@ -680,7 +681,7 @@ updateNamespaceAndCreateResourceFromFile() {
   fi
 
   if [[ -f "${_FNAME_FULL_PATH}" ]]; then
-    log_info "Create CAS resource '${_FNAME}' for namespace '${_NS}'"
+    log_info "Create CAS resource '${_CLR_YELLOW}${_FNAME}${_CLR_GREEN}' for namespace '${_CLR_YELLOW}${_NS}${_CLR_GREEN}'"
     cat "${_FNAME_FULL_PATH}" | sed 's/REPLACE_NAMESPACE/'${_NS}'/g' | oc apply -f - 2>/dev/null 1>/dev/null
   else
     log_error "Cannot find file '${_FNAME}'"
@@ -718,7 +719,7 @@ installCACMSOperator() {
     #----------------
     updateNamespaceAndCreateResourceFromFile "subscription.yaml" "${CP4BA_INST_NAMESPACE}"
 
-    log_info "Wait for 'ibm-content-assistant-operator' pod readiness"
+    log_info "Wait for '${_CLR_YELLOW}ibm-content-assistant-operator${_CLR_GREEN}' pod readiness"
     while true;
     do
       _CACMS_OPERATOR_POD=$(oc get pod -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep ibm-content-assistant-operator | awk '{print $1}')
@@ -798,7 +799,7 @@ cacmsDeployAIServices() {
   # owner of: ibm-core-mcp-server-deploy, ibm-reasoning-service-deploy
   log_info "Deploy CCXAIServices"
 
-  _ERR=0
+  local _ERR=0
   if [[ -z "${CP4BA_INST_SECRET_NAME_GLOBAL_CA}" ]]; then
     _ERR=1
   fi
@@ -1024,7 +1025,7 @@ cacmsExtractPackages() {
 
   unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
   if [[ -f "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
-    log_info "Unpacking fix package '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}'"
+    log_info "Unpacking fix package '${_CLR_YELLOW}${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}${_CLR_GREEN}'"
     unzip -o "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
   else
     if [[ -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_FIX_FULLPATH}" ]]; then
@@ -1035,7 +1036,7 @@ cacmsExtractPackages() {
     fi
   fi
 
-  log_info "Unpacking fix package '${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}'"
+  log_info "Unpacking fix package '${_CLR_YELLOW}${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}${_CLR_GREEN}'"
   unzip -o "${CP4BA_INST_CACMS_INSTALL_PACKAGE_FULLPATH}" -d "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" 2>/dev/null 1>/dev/null
 
   return 0
@@ -1045,13 +1046,13 @@ cacmsExtractPackages() {
 cacmsRemovePackage() {
   if [[ ! -z "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
     if [[ -d "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
-      log_info "Remove temporary contents from '${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+      log_info "Remove temporary contents from '${_CLR_YELLOW}${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}${_CLR_GREEN}'"
       rm -fr "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
     fi
   fi
   if [[ ! -z "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
     if [[ -d "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}" ]]; then
-      log_info "Remove temporary contents from '${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}'"
+      log_info "Remove temporary contents from '${_CLR_YELLOW}${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}${_CLR_GREEN}'"
       rm -fr "${CP4BA_INST_CACMS_INSTALL_PACKAGE_EXTRACT_FOLDER_FULLPATH}"
     fi
   fi
@@ -1062,7 +1063,7 @@ cacmsRemovePackage() {
 _restartDeployment() {
   _DEPLOYMENT_NAME=$1
   _POD_COUNT=$(oc get pods -n ${CP4BA_INST_NAMESPACE} | grep "${_DEPLOYMENT_NAME}" | wc -l)
-  log_info "Restarting pods for deployment '${_DEPLOYMENT_NAME}' (${_POD_COUNT} pods)"
+  log_info "Restarting pods for deployment '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' (${_CLR_YELLOW}${_POD_COUNT}${_CLR_GREEN} pods)"
   oc get pods -n ${CP4BA_INST_NAMESPACE} 2>/dev/null | grep "${_DEPLOYMENT_NAME}" | awk '{print $1}' | xargs oc delete pod -n ${CP4BA_INST_NAMESPACE} 2>/dev/null 2>/dev/null 1>/dev/null
   return 0
 }
@@ -1071,7 +1072,7 @@ _restartDeployment() {
 _waitDeploymentReady() {
   _DEPLOYMENT_NAME=$1
 
-  log_info "Wait for '${_DEPLOYMENT_NAME}' deployment readiness"
+  log_info "Wait for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
   while true; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
@@ -1126,7 +1127,7 @@ _waitJobCompleted() {
 
   _JOB_NAME=$1
 
-  log_info "Wait for '${_JOB_NAME}' job completion"
+  log_info "Wait for '${_CLR_YELLOW}${_JOB_NAME}${_CLR_GREEN}' job completion"
   while true; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "job" "${_JOB_NAME}"
     if [[ $? -eq 1 ]]; then
@@ -1154,23 +1155,19 @@ waitDeploymentsAndJobs() {
 
   _NAME="${CP4BA_INST_CR_NAME}-cpe-deploy"
   _waitDeploymentReady "${_NAME}"
-  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  #log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
   
   _NAME="${CP4BA_INST_CR_NAME}-navigator-deploy"
   _waitDeploymentReady "${_NAME}"
-  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  #log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
   
   _NAME="${CP4BA_INST_CR_NAME}-graphql-deploy"
   _waitDeploymentReady "${_NAME}"
-  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  #log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
   
   _NAME="${CP4BA_INST_CR_NAME}-cmis-deploy"
   _waitDeploymentReady "${_NAME}"
-  log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
-
-  # _NAME="${CP4BA_INST_CR_NAME}-ccxmo-deploy"
-  # _waitDeploymentReady "${_NAME}"
-  # log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
+  #log_info "Deployment '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' ready"
   
   log_info "Wait for required Jobs to be completed"
 
@@ -1184,7 +1181,7 @@ waitDeploymentsAndJobs() {
     fi
   done
   _waitJobCompleted "${_NAME}"
-  log_info "Job '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' completed"
+  #log_info "Job '${_CLR_YELLOW}${_NAME}${_CLR_GREEN}' completed"
 
   log_info "All required Deployments/Jobs ready/completed"
 }
@@ -1202,7 +1199,7 @@ cacmsAIServicesMetadataCopyToCPEPod() {
   _CPE_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-cpe-deploy-" | head -n 1 | awk '{print $1}')
   if [[ ! -z "${_CPE_POD_NAME}" ]]; then
 
-    log_info "Working on CPE pod '${_CPE_POD_NAME}' at '/tmp/ccx-ai-services-metadata'"
+    log_info "Working on CPE pod '${_CLR_YELLOW}${_CPE_POD_NAME}${_CLR_GREEN}' at '${_CLR_YELLOW}/tmp/ccx-ai-services-metadata${_CLR_GREEN}'"
 
     # copy metadata folder into pod
     oc cp "${_SRC_FOLDER}/ccx-ai-services-metadata" -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME}:/tmp/ 2>/dev/null 1>/dev/null
@@ -1235,7 +1232,7 @@ EOF
       # _STORAGE_POLICY_NAME="Default Database Storage Policy" # if CONTENT
       _STORAGE_POLICY_NAME="Default ASA Storage Policy"
 
-      log_info "Create metadata into '${_OBJSTORE_NAME}' object store"
+      log_info "Create metadata into '${_CLR_YELLOW}${_OBJSTORE_NAME}${_CLR_GREEN}' object store"
 
       # update ECMPopulation.properties
       cat ${_BACKUP_ORIG_CONTENT} \
@@ -1262,7 +1259,7 @@ EOF
 
     # delete metadata from pod
     if [[ "${CP4BA_INST_CCXAI_INSTALL_PACKAGE_REMOVE_FROM_POD_AFTER_CONFIG}" = "true" ]]; then
-      log_info "Remove package and logs from pod '${_CPE_POD_NAME}'"
+      log_info "Remove package and logs from pod '${_CLR_YELLOW}${_CPE_POD_NAME}${_CLR_GREEN}'"
 
       oc rsh -n ${CP4BA_INST_NAMESPACE} ${_CPE_POD_NAME} rm -fr /tmp/ccx-ai-services-metadata 2>/dev/null 1>/dev/null
     fi
@@ -1302,7 +1299,7 @@ cacmsAIServicesPluginCopyToNAVPod() {
   _NAV_POD_NAME=$(oc get pod -n ${CP4BA_INST_NAMESPACE} | grep "${CP4BA_INST_CR_NAME}-navigator-deploy-" | head -n 1 | awk '{print $1}')
   if [[ ! -z "${_NAV_POD_NAME}" ]]; then
 
-    log_info "Working on ICN pod '${_NAV_POD_NAME}' at '/opt/ibm/plugins'"
+    log_info "Working on ICN pod '${_CLR_YELLOW}${_NAV_POD_NAME}${_CLR_GREEN}' at '${_CLR_YELLOW}/opt/ibm/plugins${_CLR_GREEN}'"
 
     # copy the local file to /opt/ibm/plugins/genaiAgentPlugin.jar in the ICN pod
     oc cp "${_JAR_FILE}" -n ${CP4BA_INST_NAMESPACE} ${_NAV_POD_NAME}:/opt/ibm/plugins/genaiAgentPlugin.jar 2>/dev/null 1>/dev/null
@@ -1345,10 +1342,10 @@ configureGenAIAgentPlugin() {
       _P_VER=$(echo $RESPONSE | jq .plugin.version 2>/dev/null | sed 's/"//g')
 
       if [[ ! -z "${_P_ID}" && ! -z "${_P_NAME}" && ! -z "${_P_VER}" ]]; then
-        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"        
+        log_info "Plugin '${_CLR_YELLOW}$_P_ID${_CLR_GREEN}' / '${_CLR_YELLOW}$_P_NAME${_CLR_GREEN}' / '${_CLR_YELLOW}$_P_VER${_CLR_GREEN}' installed and configured"        
       else
         log_error "Unknown error"
-        echo $echo $RESPONSE
+        echo $RESPONSE
       fi
     fi
   fi
@@ -1386,10 +1383,10 @@ configureGenAIPlugin() {
       _P_VER=$(echo $RESPONSE | jq .plugin.version 2>/dev/null | sed 's/"//g')
 
       if [[ ! -z "${_P_ID}" && ! -z "${_P_NAME}" && ! -z "${_P_VER}" ]]; then
-        log_info "Plugin '$_P_ID' / '$_P_NAME' / '$_P_VER' installed and configured"        
+        log_info "Plugin '${_CLR_YELLOW}$_P_ID${_CLR_GREEN}' / '${_CLR_YELLOW}$_P_NAME${_CLR_GREEN}' / '${_CLR_YELLOW}$_P_VER${_CLR_GREEN}' installed and configured"        
       else
         log_error "Unknown error"
-        echo $echo $RESPONSE
+        echo $RESPONSE
       fi
     fi
   fi
@@ -1638,7 +1635,7 @@ cacmsAssociateMenusToDesktop() {
 
   for _DNAME in ${_DESKTOP_NAMES[@]}; 
   do 
-    log_info "Set GenAI menus for desktop '${_DNAME}'"
+    log_info "Set GenAI menus for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
 
     url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/jaxrs/admin/configuration?action=update&configuration=DesktopConfig&id=${_DNAME}&application=navigator&login_desktop=admin"
 
@@ -1704,7 +1701,7 @@ cacmsConfigureNavigator() {
 #-----------------------------------------------------------------
 updateDesktopLayoutForGenaiAgentRepositorySearch() {
   _DNAME=$1
-  log_info "Configure GenAI repo search layout for desktop '${_DNAME}'"
+  log_info "Configure GenAI repo search layout for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
 
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/icn/navigator/admin/v1/desktops/${_DNAME}"
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' -X GET "${url}")
@@ -1831,7 +1828,7 @@ cacmsConfigureNavDesktops() {
 
       if [[ -z "${_IDX}" ]]; then
 
-        log_info "Enable GenAIAgentPlugin for desktop '${_DNAME}'"
+        log_info "Enable GenAIAgentPlugin for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
 
         # if [[ "${_DNAME}" = "baw" ]]; then
         #   # workaround, remove plugins because strange error during update
@@ -1863,7 +1860,7 @@ cacmsConfigureNavDesktops() {
         fi
 
       else
-        log_info "GenAIAgentPlugin already enabled for desktop '${_DNAME}'"
+        log_warning "GenAIAgentPlugin already enabled for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
       fi
 
       updateDesktopLayoutForGenaiAgentRepositorySearch "${_DNAME}"
@@ -1888,7 +1885,7 @@ cacmsConfigureNavDesktops() {
 
       if [[ -z "${_IDX}" ]]; then
 
-        log_info "Enable GenAIPlugin for desktop '${_DNAME}'"
+        log_info "Enable GenAIPlugin for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
 
         # if [[ "${_DNAME}" = "baw" ]]; then
         #   # workaround, remove plugins because strange error during update
@@ -1921,7 +1918,7 @@ cacmsConfigureNavDesktops() {
         fi
 
       else
-        log_info "GenAIPlugin already enabled for desktop '${_DNAME}'"
+        log_warning "GenAIPlugin already enabled for desktop '${_CLR_YELLOW}${_DNAME}${_CLR_GREEN}'"
       fi
 
       updateDesktopLayoutForGenaiAgentRepositorySearch "${_DNAME}"
@@ -1972,7 +1969,7 @@ cacmsActivateContentAssistantGenAI() {
   # loop for OS names
   for _OS_NAME in ${_OBJECT_STORES[@]}; 
   do 
-    log_info "Activating GenAI plugin for objectstore '${_OS_NAME}'"
+    log_info "Activating GenAI plugin for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
     _OS_ID=$(graphQlGetObjectStoreIdByName "${_OS_NAME}")
     if [[ ! -z "${_OS_ID}" ]]; then
@@ -2034,7 +2031,7 @@ cacmsEnableEnhancedPermanentTextExtraction() {
   _OS_NAME=$2
   _CLASS_NAME=$3
 
-  log_info "Enabling enhanced extraction settings on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+  log_info "Enabling enhanced extraction settings on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
   _DATA='{
     "query": "mutation {
@@ -2087,7 +2084,7 @@ cacmsEnableWatsonxExtractionAction() {
   _OS_ID=$1
   _OS_NAME=$2
 
-  log_info "Enabling watsonx extraction action on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+  log_info "Enabling watsonx extraction action on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
   # convert to hex string
   _API_KEY_HEX=$(echo -n ${CP4BA_INST_CCXAI_API_KEY} | od -An -t x1 | tr -d ' \n')
@@ -2135,7 +2132,7 @@ cacmsEnableWatsonxExtractionAction() {
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
 
-  _ERRORS=$(echo $RESPONSE | jq .errors)
+  _ERRORS=$(echo $RESPONSE | jq .errors 2>/dev/null)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
     return 0
   else
@@ -2165,12 +2162,12 @@ cacmsEnablePermanentTextExtraction() {
   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-  _ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
+  #_ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
 
   # skip if already configured
   # KEEP COMMENTED to be revised: if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
 
-    log_info "Enabling text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    log_info "Enabling text extraction on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
     _DATA='{  
       "query": "mutation {
@@ -2216,8 +2213,10 @@ cacmsEnablePermanentTextExtraction() {
     if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
       return 0
     else
+#echo $RESPONSE    
+      _ERR_MSG=$(echo $RESPONSE | jq .errors[0].extensions.serverErrorMessage 2>/dev/null | sed 's/"//g')
       log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
-      echo $RESPONSE
+      log_error "  ERROR: ${_ERR_MSG}"
       return 1
     fi
   # else
@@ -2227,7 +2226,7 @@ cacmsEnablePermanentTextExtraction() {
 
 #-----------------------------------------------------------------
 cacmsConfigureEnhPermTextExtraction() {
-  _ERR=0
+  local _ERR=0
 
   IFS=","
   _OBJECT_STORES=()
@@ -2263,8 +2262,9 @@ cacmsConfigureEnhPermTextExtraction() {
       log_error "Cannot obtain 'id', GenAI configuration not completed for objectstore '${_OS_NAME}'"
     fi
   done
+
   if [[ $_ERR -eq 1 ]]; then
-    log_error "Enhanced permanent text extraction terminated with errors, check configuration and retry."
+    log_error "Enhanced permanent text extraction terminated with errors, check configuration and retry."    
   fi
   return $_ERR
 }
@@ -2360,6 +2360,18 @@ cacmsConfigureAIServicesSupportExtMCPClients() {
 }
 
 #-----------------------------------------------------------------
+cacmsRestartCmisGraphqlDeployments() {
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-cpe-deploy"
+  log_info "Wait deployments CMIS/GRAPHQL restart..."
+  sleep 15
+  _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-cmis-deploy"
+  sleep 30
+  _restartAndWaitDeployment "${CP4BA_INST_CR_NAME}-graphql-deploy"
+  sleep 60
+  _waitDeploymentReady "${CP4BA_INST_CR_NAME}-navigator-deploy"
+}
+
+#-----------------------------------------------------------------
 # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=services-downloading-extracting-content-cortex-ai-package
 cacmsAIServiceSetup() {
   log_info "Configuring AI Services"
@@ -2373,6 +2385,8 @@ cacmsAIServiceSetup() {
   cacmsConfigureAIServicesSupportExtMCPClients
 
   cacmsAIServicesSetupMetadataPluginDesktops
+
+  cacmsRestartCmisGraphqlDeployments
 
   cacmsActivateContentAssistantGenAI
 
@@ -2472,7 +2486,7 @@ checkPrerequisites() {
 }
 
 log_msg "=============================================================="
-log_info "Content Assistant configuration in namespace '${CP4BA_INST_NAMESPACE}'"
+log_info "Content Assistant configuration in namespace '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}'"
 setTemporaryFolder
 
 checkPrerequisites
