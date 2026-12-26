@@ -1176,14 +1176,22 @@ _restartDeployment() {
 #-----------------------------------------------------------------
 _waitDeploymentReady() {
   _DEPLOYMENT_NAME=$1
+  _TIME_LIMIT=$2
+  _TIME_INTERVAL=1
+  _MAX_TIME_INTERVAL=300
+  _TICK=0
+  if [[ ! -z "$_TIME_LIMIT" && $_TIME_LIMIT -ge 0 && $_TIME_LIMIT -le 300 ]]; then
+    _MAX_TIME_INTERVAL=$_TIME_LIMIT
+  fi
 
-  log_info "Wait for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
-  while true; do
+  log_info "Wait [$_MAX_TIME_INTERVAL] for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
+  while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
       break
     fi
-    sleep 1
+    _TICK=$((_TICK + 1))
+    sleep $_TIME_INTERVAL
   done
 
   while true; do
