@@ -1005,13 +1005,6 @@ EOF
 }
 
 #-----------------------------------------------------------------
-waitAIServicesDeploymentReadiness() {
-  log_warning ">>> waitAIServicesDeploymentReadiness Not YET IMPLEMENTED"
-  sleep 30
-  return 0
-}
-
-#-----------------------------------------------------------------
 cacmsCreateMcpConfigMap() {
   log_info "Configuring MCP ConfigMap"
 
@@ -2531,8 +2524,6 @@ cacmsAIServiceSetup() {
   cacmsCreateProvidersConfigSecrets
 
   cacmsDeployAIServices
-
-  waitAIServicesDeploymentReadiness
 
   cacmsConfigureAIServicesSupportExtMCPClients
 
