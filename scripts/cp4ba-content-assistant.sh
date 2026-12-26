@@ -886,8 +886,10 @@ cacmsRemoveResources() {
 
 #-----------------------------------------------------------------
 cacmsDeployAIServices() {
-  # https://github.com/ibm-ecm/ibm-content-cortex-containers/tree/26.0.1/descriptors/content-cortex/ai-services
-  # curl -sLO https://github.com/ibm-ecm/ibm-content-cortex-containers/archive/refs/tags/26.1.2.zip
+  # see version/release vars: CP4BA_INST_CCXAI_RELEASE, CP4BA_INST_CCXAI_APPVER
+  # https://github.com/ibm-ecm/ibm-content-cortex-containers
+  # https://github.com/ibm-ecm/ibm-content-cortex-containers/tree/26.0.2/descriptors/content-cortex/ai-services
+  # curl -sLO https://github.com/ibm-ecm/ibm-content-cortex-containers/archive/refs/tags/26.0.2.zip
 
   # controlled by: ibm-ccx-ai-services-operator
   # owner of: ibm-core-mcp-server-deploy, ibm-reasoning-service-deploy
@@ -939,13 +941,7 @@ spec:
   appVersion: ${CP4BA_INST_CCXAI_APPVER}
   license:
     accept: true
-  core_mcp_server_configuration:
-    core_mcp_production_setting:
-      log_level: debug
-    replica_count: 1
-    #custom_configmap:
-    #  - is_env: true
-    #    name: core-mcp-override-custom-configmap
+
   shared_configuration:
     # CP4A | FNCM
     sc_deployment_context: "CP4A"
@@ -972,6 +968,11 @@ spec:
     sc_enable_pdb: false
     show_sensitive_logs: true
 
+  core_mcp_server_configuration:
+    replica_count: 1
+    core_mcp_production_setting:
+      log_level: debug
+
   reasoning_service_configuration:
     replica_count: 1
     reasoning_service_production_setting:
@@ -984,12 +985,22 @@ spec:
       thread_manager: debug         # Thread management logs
       tool_registry: debug          # Tool registry operations
       auth: debug                # Authentication logs (warning+ only for security)
-      #basic_search: debug           # Basic search agent logs
-      #watsonx_search: debug         # Watson X search agent logs
+      basic_search: debug           # Basic search agent logs
+      watsonx_search: debug         # Watson X search agent logs
       
       # Logging output configuration
       console_output: true
       file_output: false
+
+  ## guided_search_mcp_server_configuration:
+  ##   replica_count: 1
+
+  ## legal_hold_mcp_server_configuration:
+  ##   replica_count: 1
+
+  ## redaction_mcp_server_configuration:
+  ##   replica_count: 1
+
 EOF
 }
 
