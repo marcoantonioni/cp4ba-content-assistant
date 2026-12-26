@@ -187,6 +187,67 @@ graphQlQueryDocumentClass() {
 }
 
 #------------------------------------------------------
+graphQlIsGenAIEnabled() {
+  # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=extensions-genai
+
+  _OS_NAME=$1
+
+  if [[ -z "${_OS_NAME}" || -z "${_OS_ID}" ]]; then
+    log_error "Missing values for objectore, name '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}' id '${_CLR_YELLOW}${_OS_ID}${_CLR_GREEN}'"
+    return 0
+  fi
+
+  _DATA='{
+    "query": "{
+      object(
+        repositoryIdentifier: \"'${_OS_NAME}'\"
+        classIdentifier: \"GenaiConfiguration\"
+        identifier: \"{E062708C-0000-C817-9209-7AA8350812CF}\"
+      ) {
+        className
+        ... on IndependentlyPersistableObject {
+          updateSequenceNumber
+        }
+        properties(
+          includes: [
+            \"GenaiAccessCode\"
+            \"GenaiServiceUrl\"
+            \"GenaiLLMDefaultModel\"
+            \"GenaiEmbeddingModelName\"
+            \"GenaiPreferredIndexingExtractFormat\"
+            \"GenaiPreferredInferenceExtractFormat\"
+            \"GenaiPreferredSummaryExtractFormat\"
+          ]
+        ) {
+          alias
+          value
+        }
+      }
+    }"
+  }'
+
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    _EMBEDDING_MODEL=$(echo "$RESPONSE" | jq '.data.object.properties[] | select(.alias == "GenaiEmbeddingModelName")')
+    if [[ ! -z "${_EMBEDDING_MODEL}" ]]; then
+      _VALUE=$(echo "${_EMBEDDING_MODEL}" | jq .value | sed 's/"//g')
+      if [[ ! -z "${_VALUE}" ]]; then
+        return 1
+      fi
+    fi
+  else
+    _ERR_MSG=$(echo ${_ERRORS} | jq .[0].extensions.serverErrorMessage | sed 's/"//g')
+    log_error "Cannot read GenaiConfiguration"
+    log_error "  ERROR: ${_ERR_MSG}"
+  fi
+  return 0
+}
+
+#------------------------------------------------------
 graphQlEnableGenAI() {
   # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=extensions-genai
 
@@ -198,6 +259,13 @@ graphQlEnableGenAI() {
     return 1
   fi
 
+  graphQlIsGenAIEnabled "${_OS_NAME}"
+  if [[ $? -eq 1 ]]; then
+    log_warning "Cannot update GenaiConfiguration already set for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    return 0
+  fi
+
+  # create
   _DATA='{
     "query": "mutation {
       changeObject(
@@ -228,15 +296,15 @@ graphQlEnableGenAI() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    log_info "Activated GenaiConfiguration for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    log_info "Activated/Updated GenaiConfiguration for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
     log_info "AccessCode: ${_CLR_YELLOW}ClientManaged${_CLR_GREEN}"
     log_info "Service: ${_CLR_YELLOW}content-assistant-svc${_CLR_GREEN}"
     log_info "Default model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_NAME}${_CLR_GREEN}"
     log_info "Embedding model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}${_CLR_GREEN}"    
   else
-    _ERR=$(echo ${_ERRORS} | jq .[0].extensions.serverErrorMessage | sed 's/"//g')
+    _ERR_MSG=$(echo ${_ERRORS} | jq .[0].extensions.serverErrorMessage | sed 's/"//g')
     log_error "Cannot activate/modify GenaiConfiguration"
-    log_error "  ERROR: ${_ERR}"
+    log_error "  ERROR: ${_ERR_MSG}"
     return 1
   fi
 
@@ -2209,80 +2277,57 @@ cacmsEnablePermanentTextExtraction() {
     return 0
   fi
 
-#  _DATA='{  
-#    "query": "{
-#      admClassDefinition(repositoryIdentifier:\"'${_OS_NAME}'\" identifier: \"DocumentClassDefinition\") {
-#        symbolicName
-#        propertyDefinitions {
-#          symbolicName
-#        }
-#      }
-#    }"
-#  }'
-#
-#  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
-#  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
-#              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-#  #_ALREADY_CONFIGURED=$(echo $RESPONSE | jq '.data.admClassDefinition.propertyDefinitions[] | select(.symbolicName=="TextIndexingPreprocessorDefinitions")')
-#
-#  # skip if already configured
-#  # KEEP COMMENTED to be revised: if [[ -z "${_ALREADY_CONFIGURED}" ]]; then
+  log_info "Enabling permanent text extraction on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
 
-    log_info "Enabling permanent text extraction on '${_CLR_YELLOW}${_CLASS_NAME}${_CLR_GREEN}' in objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
-
-    _DATA='{  
-      "query": "mutation {
-        admUpdateClassDefinition(
-          repositoryIdentifier: \"'${_OS_ID}'\"
-          identifier: \"Document\"
-          classDefinitionProperties: {
-            objectProperties: [
-              {
-                identifier: \"TextIndexingPreprocessorDefinitions\"
-                dependentObjectListValue: {
-                  modify: [
-                    {
-                      insertAction: {}
-                      properties:[
-                        {DisplayName: \"TIPD Persistent Text Extract\"}
-                      ]
-                      objectProperties:[
-                        {
-                          identifier: \"TextIndexingPreprocessorAction\"
-                          objectReferenceValue:{
-                            identifier: \"{B83DD197-BC50-C401-87B5-8C63B9A00000}\"
-                          }
+  _DATA='{  
+    "query": "mutation {
+      admUpdateClassDefinition(
+        repositoryIdentifier: \"'${_OS_ID}'\"
+        identifier: \"Document\"
+        classDefinitionProperties: {
+          objectProperties: [
+            {
+              identifier: \"TextIndexingPreprocessorDefinitions\"
+              dependentObjectListValue: {
+                modify: [
+                  {
+                    insertAction: {}
+                    properties:[
+                      {DisplayName: \"TIPD Persistent Text Extract\"}
+                    ]
+                    objectProperties:[
+                      {
+                        identifier: \"TextIndexingPreprocessorAction\"
+                        objectReferenceValue:{
+                          identifier: \"{B83DD197-BC50-C401-87B5-8C63B9A00000}\"
                         }
-                      ]
-                    }
-                  ]
-                }
+                      }
+                    ]
+                  }
+                ]
               }
-            ]
-          }
-        ){
-          id
+            }
+          ]
         }
-      }"
-    }'
+      ){
+        id
+      }
+    }"
+  }'
 
-    url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
-    RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
-                -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
 
-    _ERRORS=$(echo $RESPONSE | jq .errors)
-    if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-      return 0
-    else
-#echo $RESPONSE    
-      _ERR_MSG=$(echo $RESPONSE | jq .errors[0].extensions.serverErrorMessage 2>/dev/null | sed 's/"//g')
-      log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
-      log_error "  ERROR: ${_ERR_MSG}"
-      return 1
-    fi
-  # else
-  #  log_info "Text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}' already configured"
-  # fi
+  _ERRORS=$(echo $RESPONSE | jq .errors)
+  if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
+    return 0
+  else
+    _ERR_MSG=$(echo $RESPONSE | jq .errors[0].extensions.serverErrorMessage 2>/dev/null | sed 's/"//g')
+    log_error "Cannot enable text extraction on '${_CLASS_NAME}' in objectstore '${_OS_NAME}'"
+    log_error "  ERROR: ${_ERR_MSG}"
+    return 1
+  fi
 }
 
 #-----------------------------------------------------------------
