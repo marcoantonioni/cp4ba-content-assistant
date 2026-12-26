@@ -338,30 +338,30 @@ graphQlEnableGenAI() {
 }
 
 #------------------------------------------------------
-graphQlGetPropertyDescriptionsSymName() {
-  _OS_NAME=$1
-  _CLASS_NAME=$2
-
-  _DATA='{
-    "query": "{
-      classDescription(
-        repositoryIdentifier: \"'${_OS_NAME}'\"
-        identifier: \"'${_CLASS_NAME}'\") 
-      {
-        id
-        propertyDescriptions(filter: {isHidden:false, isSystemOwned:false})
-        {
-          symbolicName
-        }    
-      }
-    }"
-  }'
-  echo $_DATA
-  url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
-  RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
-              -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
-  echo ${RESPONSE} | jq .data.classDescription.propertyDescriptions[]
-}
+# graphQlGetPropertyDescriptionsSymName() {
+#   _OS_NAME=$1
+#   _CLASS_NAME=$2
+# 
+#   _DATA='{
+#     "query": "{
+#       classDescription(
+#         repositoryIdentifier: \"'${_OS_NAME}'\"
+#         identifier: \"'${_CLASS_NAME}'\") 
+#       {
+#         id
+#         propertyDescriptions(filter: {isHidden:false, isSystemOwned:false})
+#         {
+#           symbolicName
+#         }    
+#       }
+#     }"
+#   }'
+#   echo $_DATA
+#   url="https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/content-services-graphql/graphql"
+#   RESPONSE=$(curl -sk -H "Authorization: Bearer ${ZEN_TK}" -H 'Accept: application/json' \
+#               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
+#   echo ${RESPONSE} | jq .data.classDescription.propertyDescriptions[]
+# }
 
 
 #------------------------------------------------------
@@ -370,6 +370,8 @@ graphQlEnableVectorIndexingSubs() {
   _OS_ID=$2
   _OBJ_DOCUMENT_CLASS_ID=$3
   _CLASS_NAME=$4
+
+# TBD check if exists then skip
 
   _DATA='{
     "query": "mutation {
@@ -531,7 +533,7 @@ createDefaultCACert() {
         _SEC_KEY=$(oc get secret $_INGRESCONTROLLER_CERT_NAME -n openshift-ingress -o jsonpath="{.data.tls\.key}" | base64 -d)
         _SEC_CRT=$(oc get secret $_INGRESCONTROLLER_CERT_NAME -n openshift-ingress -o jsonpath="{.data.tls\.crt}" | base64 -d)
 
-        if [[ ! -z "${_SEC_KEY}" && ! -z "_SEC_CRT" ]]; then
+        if [[ ! -z "${_SEC_KEY}" && ! -z "${_SEC_CRT}" ]]; then
           _FILE_PREFIX="cert-${CP4BA_INST_SECRET_NAME_DEFAULT_CA}-$USER-$RANDOM"
           _KEY_FILE="${_INST_TMP_FOLDER}/${_FILE_PREFIX}.key"
           _CRT_FILE="${_INST_TMP_FOLDER}/${_FILE_PREFIX}.crt"
@@ -560,18 +562,6 @@ createDefaultCACert() {
   fi
 }
 
-
-#-------------------------------
-verifySecrets() {
-  _IS_SECRET_PRESENT=$(oc get secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_GLOBAL_CA} --no-headers 2>/dev/null | wc -l)
-  if [[ $_IS_SECRET_PRESENT -eq 0 ]]; then
-    createGlobalCACert
-  fi
-  _IS_SECRET_PRESENT=$(oc get secret -n ${CP4BA_INST_NAMESPACE} ${CP4BA_INST_SECRET_NAME_DEFAULT_CA} --no-headers 2>/dev/null | wc -l)
-  if [[ $_IS_SECRET_PRESENT -eq 0 ]]; then
-    createDefaultCACert
-  fi
-}
 
 #-------------------------------
 getClusterDomain() {
@@ -1500,12 +1490,6 @@ configureGenAIPlugin() {
 }
 
 #-----------------------------------------------------------------
-navigatorAdminConfig() {
-  # TBD centralize common code
-  return 0
-}
-
-#-----------------------------------------------------------------
 cacmsConfigureContentAssistantGuiArtifacts() {
   log_info "Configure Content Assistant GUI Menu"
 
@@ -1961,7 +1945,7 @@ cacmsConfigureNavDesktops() {
         _ERR_MESSAGE=$(echo $RESPONSE | jq .message | sed 's/"//g' | sed 's/null//g')
         _ERR_STATUS=$(echo $RESPONSE | jq .status | sed 's/null//g')
 
-        if [[ ! -z "${_ERR_CODE}" || ! -z "${_ERR_STATUS}" ]]; then
+        if [[ ! -z "${_ERR_MESSAGE}" || ! -z "${_ERR_STATUS}" ]]; then
           log_error "Cannot update desktop '${_DNAME}', error ${_ERR_STATUS} / ${_ERR_MESSAGE}"
           echo $RESPONSE | jq .
         fi
@@ -2293,7 +2277,7 @@ verifyTextExtractionNotAlreadyInserted() {
     _TIPD=$(echo $RESPONSE | jq .data.admClassDefinition.properties[0].objectListValue[0].properties[0].stringValue | sed 's/null//g' 2>/dev/null)
     # TextIndexingPreprocessorAction
     _TIPA=$(echo $RESPONSE | jq .data.admClassDefinition.properties[0].objectListValue[0].properties[1].id | sed 's/null//g' 2>/dev/null)
-    if [[ ! -z "${_TIPD}" && ! -z "_TIPA" ]]; then
+    if [[ ! -z "${_TIPD}" && ! -z "{_TIPA}" ]]; then
       return 1
     fi
   else
@@ -2437,7 +2421,7 @@ cacmsConfigureAIServicesSupportExtMCPClients() {
 
   MCP_URL="https://core-mcp-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}"
 
-  curl -sk -X POST -u "oauthadmin:$OAUTH_ADMIN_SECRET" \
+  RESPONSE=$(curl -sk -X POST -u "oauthadmin:$OAUTH_ADMIN_SECRET" \
     -H "Content-Type: application/json" \
     -d "{
       \"client_id\": \"$CLIENT_ID\",
@@ -2454,13 +2438,23 @@ cacmsConfigureAIServicesSupportExtMCPClients() {
       ],
       \"allow_regexp_redirects\": true,
       \"post_logout_redirect_uris\": [
-        \"http://localhost:8002/logout\",
         \"$MCP_URL/logout\"
       ],
       \"preauthorized_scope\": \"openid profile email\",
       \"introspect_tokens\": true
     }" \
-    $CPD_URL/oidc/endpoint/OP/registration 
+    "https://cpd-${CP4BA_INST_NAMESPACE}.apps.${_CLUSTER_DOMAIN}/oidc/endpoint/OP/registration")
+
+  if [[ ! -z "${RESPONSE}" ]]; then
+    _REG_CLIENT_ID=$(echo "$RESPONSE" | jq .client_id | sed 's/"//g' | sed 's/null//g')
+    _REG_CLIENT_SECRET=$(echo "$RESPONSE" | jq .client_secret | sed 's/"//g' | sed 's/null//g')
+    _REG_CLIENT_NAME=$(echo "$RESPONSE" | jq .client_name | sed 's/"//g' | sed 's/null//g')
+    log_info "  OIDC Endpoint name: ${_CLR_YELLOW}${_REG_CLIENT_NAME}${_CLR_GREEN}"
+    log_info "  OIDC Endpoint id: ${_CLR_YELLOW}${_REG_CLIENT_ID}${_CLR_GREEN}"
+    log_info "  OIDC Endpoint secret: ${_CLR_YELLOW}${_REG_CLIENT_SECRET}${_CLR_GREEN}"
+  else
+    log_error "Cannot register 'CCX Core MCP Server OAuth Client'"
+  fi
 
   oc delete secret mcp-oauth-client-secret -n ${CP4BA_INST_NAMESPACE} 2>/dev/null 1>/dev/null
   
@@ -2539,7 +2533,6 @@ cacmsAIServiceSetup() {
 
 #-----------------------------------------------------------------
 cacmsSetup() {
-  #verifySecrets
   createGlobalCACert
   createDefaultCACert
   installCACMSOperator
@@ -2641,6 +2634,8 @@ if [[ "${_CMD}" = "install" ]]; then
 
     getAdminZenToken
 
+cacmsConfigureAIServicesSupportExtMCPClients
+exit
     #------------------------------------------------
 
     downloadOrVerifyPackage
