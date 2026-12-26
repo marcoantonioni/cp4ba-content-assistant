@@ -236,7 +236,7 @@ graphQlIsGenAIEnabled() {
     _GENAI_PROPERTIES="$RESPONSE"
     _EMBEDDING_MODEL=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiEmbeddingModelName")')
     if [[ ! -z "${_EMBEDDING_MODEL}" ]]; then
-      _VALUE=$(echo "${_EMBEDDING_MODEL}" | jq .value | sed 's/"//g')
+      _VALUE=$(echo "${_EMBEDDING_MODEL}" | jq .value | sed 's/"//g' | sed 's/null//g')
       if [[ ! -z "${_VALUE}" ]]; then
         return 1
       fi
