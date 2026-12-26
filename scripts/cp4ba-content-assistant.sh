@@ -2634,8 +2634,6 @@ if [[ "${_CMD}" = "install" ]]; then
 
     getAdminZenToken
 
-cacmsConfigureAIServicesSupportExtMCPClients
-exit
     #------------------------------------------------
 
     downloadOrVerifyPackage
