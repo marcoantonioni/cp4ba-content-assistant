@@ -1184,7 +1184,7 @@ _waitDeploymentReady() {
     _MAX_TIME_INTERVAL=$_TIME_LIMIT
   fi
 
-  log_info "Wait [$_MAX_TIME_INTERVAL] for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
+  log_info "Wait max ${_CLR_YELLOW}$_MAX_TIME_INTERVAL${_CLR_GREEN} secs. for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
   while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
@@ -1194,17 +1194,17 @@ _waitDeploymentReady() {
     sleep $_TIME_INTERVAL
   done
 
-  while true; do
+  while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     _ST_JSON=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status.conditions}" 2>/dev/null)
     if [[ ! -z "${_ST_JSON}" ]]; then
       break
     fi
-    sleep 1
+    _TICK=$((_TICK + 1))
+    sleep $_TIME_INTERVAL
   done
 
   _IS_AVAILABLE=""
-  while true; 
-  do
+  while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     _AVAILABLE_CONDITION=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status.conditions}" 2>/dev/null | jq '.[] | select(.type=="Available")' 2>/dev/null)
     if [[ ! -z "${_AVAILABLE_CONDITION}" ]]; then
       _IS_AVAILABLE=$(echo ${_AVAILABLE_CONDITION} | jq .status | sed 's/"//g')
@@ -1212,11 +1212,11 @@ _waitDeploymentReady() {
         break
       fi
     fi
-    sleep 1
+    _TICK=$((_TICK + 1))
+    sleep $_TIME_INTERVAL
   done
 
-  while true; 
-  do
+  while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     _READY_REPLICAS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .readyReplicas)
     _REPLICAS=$(oc get deployment -n ${CP4BA_INST_NAMESPACE} ${_DEPLOYMENT_NAME} -o jsonpath="{.status}" | jq  'del(.conditions)' | jq .replicas)
     
@@ -1225,7 +1225,8 @@ _waitDeploymentReady() {
         break
       fi
     fi
-    sleep 1
+    _TICK=$((_TICK + 1))
+    sleep $_TIME_INTERVAL
   done
   return 1
 }
