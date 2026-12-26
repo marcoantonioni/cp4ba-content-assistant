@@ -187,6 +187,7 @@ graphQlQueryDocumentClass() {
 }
 
 #------------------------------------------------------
+_GENAI_PROPERTIES=""
 graphQlIsGenAIEnabled() {
   # https://www.ibm.com/docs/en/content-cortex/26.0.1?topic=extensions-genai
 
@@ -232,7 +233,8 @@ graphQlIsGenAIEnabled() {
 
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    _EMBEDDING_MODEL=$(echo "$RESPONSE" | jq '.data.object.properties[] | select(.alias == "GenaiEmbeddingModelName")')
+    _GENAI_PROPERTIES="$RESPONSE"
+    _EMBEDDING_MODEL=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiEmbeddingModelName")')
     if [[ ! -z "${_EMBEDDING_MODEL}" ]]; then
       _VALUE=$(echo "${_EMBEDDING_MODEL}" | jq .value | sed 's/"//g')
       if [[ ! -z "${_VALUE}" ]]; then
@@ -261,7 +263,31 @@ graphQlEnableGenAI() {
 
   graphQlIsGenAIEnabled "${_OS_NAME}"
   if [[ $? -eq 1 ]]; then
-    log_warning "Cannot update GenaiConfiguration already set for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    log_warning "Cannot update GenaiConfiguration, values already set for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    _ACCESS_CODE=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiAccessCode")')
+    _SRV_URL=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiServiceUrl")')
+    _DEFAULT_MODEL=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiLLMDefaultModel")')
+    _EMBEDDING_MODEL=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiEmbeddingModelName")')
+    _PREF_IDX_FORMAT=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiPreferredIndexingExtractFormat")')
+    _PREF_INFER_FORMAT=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiPreferredInferenceExtractFormat")')
+    _PREF_SUMM_FORMAT=$(echo "${_GENAI_PROPERTIES}" | jq '.data.object.properties[] | select(.alias == "GenaiPreferredSummaryExtractFormat")')
+
+    _ACCESS_CODE=$(echo "${_ACCESS_CODE}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _SRV_URL=$(echo "${_SRV_URL}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _DEFAULT_MODEL=$(echo "${_DEFAULT_MODEL}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _EMBEDDING_MODEL=$(echo "${_EMBEDDING_MODEL}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _PREF_IDX_FORMAT=$(echo "${_PREF_IDX_FORMAT}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _PREF_INFER_FORMAT=$(echo "${_PREF_INFER_FORMAT}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    _PREF_SUMM_FORMAT=$(echo "${_PREF_SUMM_FORMAT}" | jq .value | sed 's/"//g' | sed 's/null//g')
+    
+    log_warning "  GenaiAccessCode: ${_ACCESS_CODE}"
+    log_warning "  GenaiServiceUrl: ${_SRV_URL}"
+    log_warning "  GenaiLLMDefaultModel: ${_DEFAULT_MODEL}"
+    log_warning "  GenaiEmbeddingModelName: ${_EMBEDDING_MODEL}"
+    log_warning "  GenaiPreferredIndexingExtractFormat: ${_PREF_IDX_FORMAT}"
+    log_warning "  GenaiPreferredInferenceExtractFormat: ${_PREF_INFER_FORMAT}"
+    log_warning "  GenaiPreferredSummaryExtractFormat: ${_PREF_SUMM_FORMAT}"
+
     return 0
   fi
 
