@@ -1167,7 +1167,7 @@ _waitDeploymentReady() {
     _MAX_TIME_INTERVAL=$_TIME_LIMIT
   fi
 
-  log_info "Wait max ${_CLR_YELLOW}$_MAX_TIME_INTERVAL${_CLR_GREEN} secs. for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness"
+  log_info "Wait for '${_CLR_YELLOW}${_DEPLOYMENT_NAME}${_CLR_GREEN}' deployment readiness (max ${_CLR_YELLOW}$_MAX_TIME_INTERVAL${_CLR_GREEN} secs.)"
   while [[ $_TICK -lt $_MAX_TIME_INTERVAL ]]; do
     resourceExist "${CP4BA_INST_NAMESPACE}" "deployment" "${_DEPLOYMENT_NAME}"
     if [[ $? -eq 1 ]]; then
