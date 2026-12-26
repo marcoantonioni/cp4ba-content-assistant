@@ -322,11 +322,11 @@ graphQlEnableGenAI() {
               -H 'Content-Type: application/json' -d "$_DATA" -X POST "${url}")
   _ERRORS=$(echo $RESPONSE | jq .errors)
   if [[ -z "${_ERRORS}" || "${_ERRORS}" = "null" ]]; then
-    log_info "Activated/Updated GenaiConfiguration for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
-    log_info "AccessCode: ${_CLR_YELLOW}ClientManaged${_CLR_GREEN}"
-    log_info "Service: ${_CLR_YELLOW}content-assistant-svc${_CLR_GREEN}"
-    log_info "Default model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_NAME}${_CLR_GREEN}"
-    log_info "Embedding model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}${_CLR_GREEN}"    
+    log_info "  Activated/Updated GenaiConfiguration for objectstore '${_CLR_YELLOW}${_OS_NAME}${_CLR_GREEN}'"
+    log_info "  AccessCode: ${_CLR_YELLOW}ClientManaged${_CLR_GREEN}"
+    log_info "  Service: ${_CLR_YELLOW}content-assistant-svc${_CLR_GREEN}"
+    log_info "  Default model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_NAME}${_CLR_GREEN}"
+    log_info "  Embedding model: ${_CLR_YELLOW}${CP4BA_INST_CCXAI_MODEL_EMBEDDING_NAME}${_CLR_GREEN}"    
   else
     _ERR_MSG=$(echo ${_ERRORS} | jq .[0].extensions.serverErrorMessage | sed 's/"//g')
     log_error "Cannot activate/modify GenaiConfiguration"
