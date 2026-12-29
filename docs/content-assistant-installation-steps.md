@@ -675,16 +675,7 @@ sequenceDiagram
 
 ## 14. Defects and open points found while tracing the calls
 
-1. `--THIS SECTION MUST BE UPDATED--` `$CPD_URL` is never defined (§8.4 step 3).
 2. Re-run creates **duplicate** vector-index and summary `ClassSubscription` objects (§8.7); the script is only partially idempotent.
 3. `_waitDeploymentReady`/`_restartAndWaitDeployment` race after pod deletion (§7).
-4. `createDefaultCACert`: `! -z "_SEC_CRT"` missing `$`.
 5. `cacmsEnablePermanentTextExtraction` ignores its class argument and its failure is not propagated.
-6. `verifyTextExtractionNotAlreadyInserted` returns "already inserted" as soon as the first entry has a display name, whichever it is; its second test `! -z "_TIPA"` also lacks `$`.
-7. Error tests after `PUT` in `cacmsConfigureNavDesktops` and `updateDesktopLayout…` use `_ERR_CODE` of the preceding GET.
-8. `waitAIServicesDeploymentReadiness` is a stub, so MCP configuration may start before the CCXAI operator has created the ConfigMap and pods.
 9. Unbounded loops (operator pod without `sleep`, OpenSearch, deployments, job) can hang indefinitely.
-10. Almost all `oc`/`curl` output is discarded (`2>/dev/null 1>/dev/null`), so most failures are only visible by their consequences; the script always ends with `exit 0` after the `install` branch.
-11. `-f` is parsed but unused; `verifySecrets`, `graphQlGetPropertyDescriptionsSymName`, `navigatorAdminConfig` are dead code.
-12. Both package zips use the same extract folder name in the properties file (merged content), and the CACMS extract folder is not created by `cacmsCheckPackages`.
-13. `--THIS SECTION MUST BE UPDATED--` creation of the OpenSearch cluster, of the CCXAI operator, of secrets `my-iam-tls` / `my-ccxai-cos-bucket-tls` and of the certificate script's behaviour are outside this script.
