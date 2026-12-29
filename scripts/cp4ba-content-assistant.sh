@@ -7,6 +7,7 @@ _me=$(basename "$0")
 _CFG=""
 _CMD=""
 _FORCE=false
+_PREREQ_CHECK_ONLY=false
 _IS_DYNAMIC_PACKAGE=0
 _TMP_PCKG_FOLDER=""
 _CLUSTER_DOMAIN=""
@@ -54,12 +55,13 @@ setTemporaryFolder () {
 
 #--------------------------------------------------------
 # read command line params
-while getopts c:k:f flag
+while getopts c:k:fy flag
 do
     case "${flag}" in
         c) _CFG=${OPTARG};;
         k) _CMD=${OPTARG};;
         f) _FORCE=true;;
+        y) _PREREQ_CHECK_ONLY=true;;
     esac
 done
 
@@ -2618,13 +2620,22 @@ checkPrerequisites() {
     exit 1
   fi
 
-  # check package + fix
-  cacmsCheckPackages
-
 }
 
 log_msg "=============================================================="
-log_info "Content Assistant configuration in namespace '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}'"
+
+if [[ "${_PREREQ_CHECK_ONLY}" = "true" ]]; then
+  log_info "Content Assistant prerequisite check"
+
+  # check package + fix
+  cacmsCheckPackages
+
+  log_info "Content Assistant prerequisite passed"
+  exit 0
+else
+  log_info "Content Assistant installation and configuration in namespace '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}'"
+fi
+
 setTemporaryFolder
 
 checkPrerequisites
@@ -2660,7 +2671,7 @@ else
     cacmsRemoveResources
     log_info "${_CLR_GREEN}Content Assistant cluster no longer exists.${_CLR_NC}"
   else
-    log_error "Command -k not valid"
+    log_error "Value for command -k not valid, use [install|remove]"
     usage
     exit 1
   fi
