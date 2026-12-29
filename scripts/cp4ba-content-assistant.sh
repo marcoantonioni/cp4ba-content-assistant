@@ -2027,8 +2027,6 @@ cacmsConfigureNavDesktops() {
 
 #-----------------------------------------------------------------
 cacmsAIServicesSetupMetadataPluginDesktops() {
-  # check package + fix
-  cacmsCheckPackages
   
   # unzip packages
   cacmsExtractPackages
@@ -2619,6 +2617,10 @@ checkPrerequisites() {
     log_error "CPE deployment not found, cannot install CACMS without CPE."
     exit 1
   fi
+
+  # check package + fix
+  cacmsCheckPackages
+
 }
 
 log_msg "=============================================================="
