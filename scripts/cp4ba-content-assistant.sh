@@ -2651,10 +2651,15 @@ if [[ "${_CMD}" = "install" ]]; then
 
     downloadOrVerifyPackage
     log_info "${_CLR_GREEN}Creating Content Assistant cluster in '${_CLR_YELLOW}${CP4BA_INST_NAMESPACE}${_CLR_GREEN}' namespace${_CLR_NC}"
-    
+
+    # wait any setup completion if part of a whole installation
+    waitDeploymentsAndJobs
+
     cacmsSetup
     log_info "${_CLR_GREEN}Content Assistant cluster is ready.${_CLR_NC}"
 
+    # wait any restarts
+    sleep 30
     waitDeploymentsAndJobs
 
     cacmsAIServiceSetup
